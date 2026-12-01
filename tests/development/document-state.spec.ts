@@ -4,8 +4,9 @@ import type { BankImportInput, PositionedSpan } from "../../src/shared/bank-impo
 import type { DocumentSection } from "../../src/shared/supporting-document.js";
 import type { IWorkspaceState } from "../../src/shared/protocol.js";
 import type { IDocumentSnapshot } from "../../src/shared/protocol.js";
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { PDFDocument } from 'pdf-lib';
 import { expect, test, type Locator, type Page, type ElectronApplication, type TestInfo, type PlaywrightWorkerOptions, type PlaywrightWorkerArgs, type PlaywrightTestOptions, type PlaywrightTestArgs } from '@playwright/test';
 import { interpretSupportingDocument } from '../../electron/documents/interpret.js';
 import { createWorkspace, newMetadata } from '../../electron/store.js';
@@ -13,6 +14,55 @@ import { documentRun, retainedBank, retainedDocument } from '../unit/document-fi
 
 type LocalOcrSpan = Pick<PositionedSpan, 'text' | 'region'> & Record<'method', 'local-ocr'>;
 type DocumentAmount = DocumentSection['amounts'][number];
+
+test('rescanning a folder shows new documents and an empty table for duplicates only', async (
+	{ playwright }: PlaywrightTestArgs & PlaywrightTestOptions & PlaywrightWorkerArgs & PlaywrightWorkerOptions, testInfo: TestInfo
+): Promise<void> => {
+	const folder: string = testInfo.outputPath('receipts');
+	await mkdir(folder, { recursive: true });
+	async function writeReceipt(name: string): Promise<void> {
+		const pdf: PDFDocument = await PDFDocument.create();
+		pdf.addPage().drawText(`Invoice ${name}\nInvoice Date: 2032-05-20\nInvoice Total: EUR 73.25`);
+		await writeFile(path.join(folder, name), await pdf.save());
+	}
+	await writeReceipt('a-original.pdf');
+	const executablePath: unknown = (await import('electron')).default;
+	if (typeof executablePath !== 'string') {
+		throw new Error('Electron is unavailable.');
+	}
+	const app: ElectronApplication = await playwright._electron.launch({
+		executablePath, args: ['.', '--hidden', '--disable-gpu', '--user-data-dir=' + testInfo.outputPath('profile')],
+		env: { ...process.env, ELECTRON_START_URL: '' }, chromiumSandbox: true,
+	});
+	try {
+		await app.evaluate(({ dialog, BrowserWindow }: typeof Electron.CrossProcessExports, folder: string): void => {
+			BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false);
+			dialog.showOpenDialog = async (): Promise<Electron.OpenDialogReturnValue> => Promise.resolve({ canceled: false, filePaths: [folder] });
+			dialog.showMessageBox = async (): Promise<Electron.MessageBoxReturnValue> => Promise.resolve({ response: 1, checkboxChecked: false });
+		}, folder);
+		const page: Page = await app.firstWindow();
+		await page.getByRole('button', { name: 'Create workspace', exact: true }).click();
+		const sources: Locator = page.getByRole('region', { name: 'Supporting documents' });
+		const chooseFolder: Locator = sources.getByRole('button', { name: 'Choose folder', exact: true });
+		const reports: Locator = sources.locator('wig-accordion.report-details');
+		await chooseFolder.click();
+		await expect(reports.first().getByRole('cell', { name: 'a-original.pdf', exact: true })).toBeVisible();
+		await writeReceipt('b-new.pdf');
+		await chooseFolder.click();
+		const updated: Locator = reports.nth(1).getByRole('table', { name: 'Files in receipts', exact: true });
+		await expect(updated.getByRole('cell', { name: 'b-new.pdf', exact: true })).toBeVisible();
+		await expect(updated.getByRole('cell', { name: 'a-original.pdf', exact: true })).toHaveCount(0);
+		await updated.getByRole('button', { name: 'Show details for b-new.pdf', exact: true }).click();
+		const details: Locator = page.getByRole('dialog', { name: 'b-new.pdf', exact: true });
+		await expect(details).toBeVisible();
+		await details.getByRole('button', { name: 'Close document details', exact: true }).click();
+		await chooseFolder.click();
+		const empty: Locator = reports.nth(2).getByRole('table', { name: 'Files in receipts', exact: true });
+		await expect(empty.getByRole('cell')).toHaveText('No new documents were found during this scan.');
+	} finally {
+		await app.close();
+	}
+});
 
 test('shows the same current receipt total in Sources and Match suggestions', async ({ playwright }: PlaywrightTestArgs & PlaywrightTestOptions & PlaywrightWorkerArgs & PlaywrightWorkerOptions, testInfo: TestInfo): Promise<void> => {
 	const root: string = testInfo.outputPath('document-workspace');

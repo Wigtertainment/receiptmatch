@@ -295,6 +295,24 @@ test('equivalent exact totals with different printed scales are not conflicting 
 	assert.equal(formatDocumentTotal(result), formatMoney({ coefficient: '7325', scale: 2, currency: 'EUR' }));
 });
 
+test('an agreeing total remains visible when just one occurrence needs review', (): void => {
+	const result: SupportingDocument = interpretSupportingDocument(invoice('Invoice Total: EUR 73.2500'));
+	const section: DocumentSection = result.sections[0];
+	const [first, second]: AmountField[] = section.amounts.filter((field: AmountField): boolean => field.role === 'billed-total');
+	result.issues = [first, second].map((field: AmountField): DocumentIssue => ({
+		code: 'unconfirmed-field-association', severity: 'warning', message: 'Check the source association.',
+		sectionId: section.sectionId, fieldId: field.id, field: field.role, evidence: field.evidence
+	}));
+	assert.equal(formatDocumentTotal(result), null);
+	result.issues.pop();
+	assert.equal(formatDocumentTotal(result), formatMoney({ coefficient: '7325', scale: 2, currency: 'EUR' }));
+	result.issues[0].severity = 'error';
+	assert.equal(formatDocumentTotal(result), null);
+	result.issues = [];
+	second.candidates[0].currency = 'USD';
+	assert.equal(formatDocumentTotal(result), null);
+});
+
 test('the document contract rejects a complete result with contradictory scalar fields and no conflict issue', (): void => {
 	const result: SupportingDocument = interpretSupportingDocument(invoice());
 	const other: AmountField = structuredClone(result.sections[0].amounts[0]);

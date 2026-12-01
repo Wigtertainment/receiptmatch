@@ -47,7 +47,13 @@ test('displays the latest saved statement analysis after opening and reopening t
             await expect(panel.getByText('Local AI · NuExtract3', { exact: true })).toBeVisible();
             const expectedDate: string = await page.evaluate((value: string): string => new Intl.DateTimeFormat(undefined,
                 { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00.000Z')), '2032-03-05');
-            await expect(panel.getByRole('row', { name: /Orchard Workshop/ })).toContainText(expectedDate);
+            const table: Locator = panel.getByTestId('transactions-table');
+            const card: Locator = table.getByRole('row', { name: /Orchard Workshop/ });
+            const transfer: Locator = table.getByRole('row', { name: /River Studio/ });
+            await expect(card).toContainText(expectedDate);
+            await expect(table.getByRole('columnheader', { name: 'Original or account amount', exact: true })).toBeVisible();
+            await expect(card.getByRole('cell').nth(4)).toContainText('USD');
+            await expect(transfer.getByRole('cell').nth(4)).toHaveText(await transfer.getByRole('cell').nth(2).innerText());
             await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
         } finally {
             await app.close();

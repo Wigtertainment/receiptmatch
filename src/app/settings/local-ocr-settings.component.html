@@ -6,6 +6,30 @@
 			<p>New receipts use Standard OCR for scans and photos. ReceiptMatch reads embedded PDF text directly.</p>
 			<p>Download NuExtract3 to analyze individual receipts. Document processing runs on this device.</p>
 		</header>
+		<div class="ocr-option">
+			<div>
+				<h3>Default currency</h3>
+				<p id="default-currency-hint">Prefills the currency when NuExtract3 finds a receipt total without one.</p>
+			</div>
+			<wig-dropdown
+				ariaLabel="Default currency"
+				ariaDescribedBy="default-currency-hint"
+				ariaFilterLabel="Filter currencies"
+				placeholder="No default currency"
+				clearLabel="Clear default currency"
+				optionLabel="label"
+				optionValue="code"
+				filterBy="label"
+				[filter]="true"
+				[showClear]="true"
+				[options]="currencyOptions"
+				[selectedOption]="defaultCurrency()"
+				(selectedOptionChange)="saveDefaultCurrency($event)"
+			/>
+		</div>
+		@if (currencySaveError()) {
+			<p class="ocr-feedback error" role="alert">The default currency could not be saved.</p>
+		}
 		@if (status(); as model) {
 			<div class="ocr-option">
 				<div>

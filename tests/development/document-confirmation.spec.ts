@@ -18,7 +18,7 @@ test('confirms document fields in both views, preserves evidence and persists wi
 	const workspaceFile: string = path.join(root, 'review.receiptmatch');
 	const receipt: StoredSupportingDocument = retainedDocument(root, 'review.pdf');
 	const lines: string[] = ['Invoice', 'Merchant: Orchard Workshop', 'Invoice Number: SYNTHETIC-A', 'Invoice Date: 2032-02-28',
-		'Invoice Total: EUR 73.25', 'Tax: $1.00', 'Due Date: 05/06/2032', 'Order Number:'];
+		'Invoice Total: EUR 73.25', 'Tax: $1.00', 'Invoice Total: EUR 73.25', 'Due Date: 05/06/2032', 'Order Number:'];
 	const pdf: PDFDocument = await PDFDocument.create();
 	const font: PDFFont = await pdf.embedFont(StandardFonts.Helvetica);
 	const pdfPage: PDFPage = pdf.addPage([600, 800]);
@@ -37,6 +37,12 @@ test('confirms document fields in both views, preserves evidence and persists wi
 	const merchant: DocumentSection['merchants'][number] = section.merchants[0];
 	receipt.result.issues.push({ code: 'unconfirmed-merchant', severity: 'warning', message: 'Review the supplier name against the original document.',
 		sectionId: section.sectionId, fieldId: merchant.id, field: 'merchant', evidence: merchant.evidence });
+	const totals: DocumentSection['amounts'] = section.amounts.filter((field: DocumentSection['amounts'][number]): boolean => field.role === 'billed-total');
+	expect(totals).toHaveLength(2);
+	for (const total of totals) {
+		receipt.result.issues.push({ code: 'unconfirmed-field-association', severity: 'warning', message: 'Check the source association.',
+			sectionId: section.sectionId, fieldId: total.id, field: total.role, evidence: total.evidence });
+	}
 	await createWorkspace(workspaceFile, newMetadata(), [retainedBank(root)], [documentRun(root, [receipt])]);
 	const executablePath: unknown = (await import('electron')).default;
 	if (typeof executablePath !== 'string') {
@@ -79,6 +85,12 @@ test('confirms document fields in both views, preserves evidence and persists wi
 	try {
 		await launch();
 		let drawer: Locator = await openDocument();
+		const billedTotals: Locator = drawer.locator('.document-field').filter({ has: page.getByText('Billed total', { exact: true }) });
+		const firstTotal: Locator = billedTotals.first();
+		await firstTotal.locator(':scope > summary').press('Enter');
+		await firstTotal.getByRole('button', { name: 'Confirm value', exact: true }).press('Enter');
+		await expect(firstTotal.getByText('Confirmed by you', { exact: true })).toBeVisible();
+		await expect(billedTotals.last().getByText('Review needed', { exact: true })).toBeVisible();
 		let merchantField: Locator = await openField(drawer, 'Merchant');
 		await expect(merchantField.locator('.field-warning')).toHaveText('Review needed');
 		await merchantField.getByRole('button', { name: 'Confirm value', exact: true }).press('Enter');
@@ -104,6 +116,8 @@ test('confirms document fields in both views, preserves evidence and persists wi
 		await expect(preview.locator('canvas')).toBeVisible();
 		await preview.close();
 		await drawer.getByRole('button', { name: 'Close document details', exact: true }).press('Enter');
+		const sourceRow: Locator = page.getByRole('row', { name: /review\.pdf/ });
+		await expect(sourceRow).toContainText(/(?:EUR\s*73[.,]25|73[.,]25\s*EUR)/);
 		await page.getByRole('button', { name: 'Save', exact: true }).press('Enter');
 		await expect(page.getByText('All changes saved', { exact: true })).toBeVisible();
 		await app!.close();

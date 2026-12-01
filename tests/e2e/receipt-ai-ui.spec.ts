@@ -128,7 +128,7 @@ async function reviewFor(page: Page, analyze: Locator): Promise<Locator> {
 
 test('applies only selected AI suggestions and keeps the receipt intact on discard', async ({ playwright }: PlaywrightWorkerArgs): Promise<void> => {
     test.skip(process.platform !== 'win32' || process.env.RECEIPTMATCH_RECEIPT_AI_UI !== '1', 'Opt in with a built Windows desktop app.');
-    test.setTimeout(60_000);
+    test.setTimeout(120_000);
     const executablePath: unknown = (await import('electron')).default;
     assert.equal(typeof executablePath, 'string');
     await mkdir(path.resolve('tmp'), { recursive: true });
@@ -136,12 +136,24 @@ test('applies only selected AI suggestions and keeps the receipt intact on disca
     const root: string = await mkdtemp(path.join(temporary, 'receipt-ai-ui-'));
     const folder: string = path.join(root, 'receipts');
     let application: ElectronApplication | undefined;
+    const launch: () => Promise<ElectronApplication> = (): Promise<ElectronApplication> => playwright._electron.launch({ executablePath: executablePath as string,
+        args: [path.resolve('.'), '--hidden', '--disable-gpu', '--user-data-dir=' + path.join(root, 'profile')],
+        env: { ...process.env, ELECTRON_START_URL: '', RECEIPTMATCH_TEST_DISCARDED: '', RECEIPTMATCH_TEST_APPLIED: '' }, chromiumSandbox: true, timeout: 30_000 });
     try {
         await mkdir(folder);
         await writeReceipt(folder);
-        application = await playwright._electron.launch({ executablePath: executablePath as string,
-            args: [path.resolve('.'), '--hidden', '--disable-gpu', '--user-data-dir=' + path.join(root, 'profile')],
-            env: { ...process.env, ELECTRON_START_URL: '', RECEIPTMATCH_TEST_DISCARDED: '', RECEIPTMATCH_TEST_APPLIED: '' }, chromiumSandbox: true, timeout: 30_000 });
+        application = await launch();
+        const welcome: Page = await application.firstWindow();
+        await application.evaluate(({ BrowserWindow }: typeof Electron.CrossProcessExports): void => BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(false));
+        await welcome.getByRole('button', { name: 'Settings', exact: true }).click();
+        const defaultCurrency: Locator = welcome.getByRole('combobox', { name: 'Default currency', exact: true });
+        await expect(defaultCurrency).toContainText('No default currency');
+        await defaultCurrency.click();
+        await welcome.getByRole('combobox', { name: 'Filter currencies', exact: true }).fill('USD');
+        await welcome.getByRole('option', { name: /^USD ·/ }).click();
+        await expect(defaultCurrency).toContainText('USD');
+        await application.close();
+        application = await launch();
         const page: Page = await openWorkspace(application, folder);
         const original: StoredSupportingDocument = await originalReceipt(page);
         const analyze: Locator = page.getByRole('button', { name: 'Analyze with NuExtract3 for ' + receiptName, exact: true });
@@ -174,7 +186,8 @@ test('applies only selected AI suggestions and keeps the receipt intact on disca
         const currency: Locator = next.getByRole('textbox', { name: 'Currency code for billed total', exact: true });
         assert.equal(await application.evaluate((): string | undefined => process.env.RECEIPTMATCH_TEST_APPLIED), '');
         await next.getByRole('checkbox', { name: 'I acknowledge the effects listed above.', exact: true }).check();
-        await expect(apply).toBeDisabled();
+        await expect(currency).toHaveValue('USD');
+        await expect(apply).toBeEnabled();
         await currency.fill('eu');
         await expect(apply).toBeDisabled();
         await currency.fill('eur');
@@ -185,9 +198,20 @@ test('applies only selected AI suggestions and keeps the receipt intact on disca
         await expect(next).toHaveCount(0);
         await expect(page.getByText('Applied 2 AI suggestions.', { exact: true })).toBeVisible();
         assert.equal(await application.evaluate((): string | undefined => process.env.RECEIPTMATCH_TEST_APPLIED), JSON.stringify({ selectedFields: ['reference', 'billed-total'], currency: 'EUR' }));
+        const another: Locator = await reviewFor(page, analyze);
+        await another.getByRole('checkbox', { name: 'Select Billed total', exact: true }).check();
+        await expect(another.getByRole('textbox', { name: 'Currency code for billed total', exact: true })).toHaveValue('USD');
+        await another.getByRole('button', { name: 'Discard AI analysis', exact: true }).click();
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
         await expect(page.getByText('Selected device · GPU', { exact: true })).toBeVisible();
         await expect(page.getByText('Effective device · GPU', { exact: true })).toBeVisible();
+        await page.getByRole('button', { name: 'Clear default currency', exact: true }).click();
+        await expect(page.getByRole('combobox', { name: 'Default currency', exact: true })).toContainText('No default currency');
+        await page.getByRole('button', { name: 'Sources', exact: true }).click();
+        const withoutDefault: Locator = await reviewFor(page, analyze);
+        await withoutDefault.getByRole('checkbox', { name: 'Select Billed total', exact: true }).check();
+        await expect(withoutDefault.getByRole('textbox', { name: 'Currency code for billed total', exact: true })).toHaveValue('');
+        await withoutDefault.getByRole('button', { name: 'Discard AI analysis', exact: true }).click();
     } finally {
         await application?.close();
         assert.ok(path.dirname(await realpath(root)) === temporary && path.basename(root).startsWith('receipt-ai-ui-'));

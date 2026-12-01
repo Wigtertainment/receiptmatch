@@ -267,11 +267,11 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 		await page.waitForFunction((): boolean => window.innerWidth <= 700, undefined, { polling: 50 });
 		const report: Locator = documents().locator("wig-accordion.report-details");
 		await expect(report.getByRole("button", { name: /^mixed ·/ })).toHaveAttribute("aria-expanded", "true");
+		await expect(report.getByRole("cell", { name: "d-copy.pdf", exact: true })).toHaveCount(0);
 		for (const [file, status] of [
 			["a.PDF", "Imported"],
 			["b.PNG", "Imported"],
 			["c.jpeg", "Imported"],
-			["d-copy.pdf", "Skipped"],
 			["e-broken.pdf", "Failed"],
 			["notes.txt", "Unsupported"],
 		]) {

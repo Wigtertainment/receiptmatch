@@ -2,8 +2,9 @@ import { NgTemplateOutlet } from '@angular/common';
 import { Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild,
     type EffectCleanupRegisterFn, type InputSignal, type OutputEmitterRef, type Signal, type WritableSignal } from '@angular/core';
 import { DrawerSize, type IAccordionItem, type TableConfig, WigAccordionComponent, WigAlertComponent, WigButtonComponent, WigCheckboxComponent, WigDrawerComponent,
-    WigIconButtonComponent, WigTableComponent, WigTemplateDirective } from '@wigtertainment-ltd/comp-lib';
+    WigConfigService, WigIconButtonComponent, WigTableComponent, WigTemplateDirective } from '@wigtertainment-ltd/comp-lib';
 import { DocumentAnalysis, type FieldConfirmationChange, type FieldCorrectionChange, type FieldDispositionChange } from './document-analysis.component.js';
+import { DefaultCurrencyPreferenceService } from '../shared/default-currency-preference.service.js';
 import { LocalAiIcon } from '../shared/local-ai-icon.component.js';
 import { OriginalPreviewButton } from '../shared/original-preview-button.component.js';
 import { documentCorrectionKey, type DocumentCorrection } from '../../shared/document-corrections.js';
@@ -48,6 +49,12 @@ type ReportItem = Required<Pick<IAccordionItem<IDocumentImportSummary>, 'id' | '
     selector: 'app-document-imports', standalone: true,
     imports: [DocumentAnalysis, LocalAiIcon, OriginalPreviewButton, NgTemplateOutlet, WigAccordionComponent, WigAlertComponent, WigButtonComponent, WigCheckboxComponent,
         WigDrawerComponent, WigIconButtonComponent, WigTableComponent, WigTemplateDirective],
+    viewProviders: [{ provide: WigConfigService, useFactory: (): WigConfigService => {
+        const translations: ReturnType<WigConfigService['getTranslations']> = inject(WigConfigService, { skipSelf: true }).getTranslations();
+        const configService: WigConfigService = new WigConfigService();
+        configService.setTranslations({ ...translations, table: { ...translations.table, emptyMessage: 'No new documents were found during this scan.' } });
+        return configService;
+    } }],
     templateUrl: './document-imports.component.html'
 })
 export class DocumentImports {
@@ -129,6 +136,7 @@ export class DocumentImports {
     readonly active: InputSignal<boolean> = input(true);
     readonly workspaceCommand: OutputEmitterRef<WorkspaceCommand> = output<WorkspaceCommand>();
     private readonly destroyed: DestroyRef = inject(DestroyRef);
+    private readonly currencyPreferenceService: DefaultCurrencyPreferenceService = inject(DefaultCurrencyPreferenceService);
     private readonly aiDialog: Signal<ElementRef<HTMLDialogElement> | undefined> = viewChild<ElementRef<HTMLDialogElement>>('aiDialog');
     private readonly documentsHeading: Signal<ElementRef<HTMLHeadingElement> | undefined> = viewChild<ElementRef<HTMLHeadingElement>>('documentsHeading');
     readonly aiPending: WritableSignal<IReceiptAnalysisContext | null> = signal<IReceiptAnalysisContext | null>(null);
@@ -169,11 +177,12 @@ export class DocumentImports {
     private readonly cache: WritableSignal<IReportCache | null> = signal<IReportCache | null>(null);
     private readonly failedRequest: WritableSignal<string | null> = signal<string | null>(null);
     private readonly requestKey: Signal<string | null> = computed((): string | null => {
-        const summaries: IDocumentImportSummary[] = this.summaries();
-        if (!summaries.length) {
+        const latestReport: IDocumentImportSummary | undefined = this.summaries().at(-1);
+        if (!latestReport) {
             return null;
         }
-        return JSON.stringify([this.workspaceKey(), this.state().workspace?.matchRevision]);
+        // A scan can add a report without changing the matching revision.
+        return JSON.stringify([this.workspaceKey(), this.state().workspace?.matchRevision, latestReport.id]);
     });
     readonly records: Signal<Map<string, StoredDocumentImport> | null> = computed((): Map<string, StoredDocumentImport> | null => {
         const cache: IReportCache | null = this.cache();
@@ -224,9 +233,13 @@ export class DocumentImports {
     readonly tableRows: Signal<IReportTableRows> = computed((): IReportTableRows => ({
         workspaceKey: this.workspaceKey(),
         reports: new Map([...this.fileRows()].map(([id, rows]: [string, IDocumentFileRow[]]): [string, IndexedFile[]] =>
-            [id, rows.map((_: IDocumentFileRow, index: number): IndexedFile => ({ index }))]))
+            [id, rows.map((_: IDocumentFileRow, index: number): IndexedFile => ({ index }))
+                .filter(({ index }: IndexedFile): boolean => rows[index].file.status !== 'skipped')]))
     }), { equal: (previous: IReportTableRows, next: IReportTableRows): boolean => previous.workspaceKey === next.workspaceKey && previous.reports.size === next.reports.size &&
-        [...previous.reports].every(([id, rows]: [string, IndexedFile[]]): boolean => next.reports.get(id)?.length === rows.length) });
+        [...previous.reports].every(([id, rows]: [string, IndexedFile[]]): boolean => {
+            const nextRows: IndexedFile[] | undefined = next.reports.get(id);
+            return nextRows?.length === rows.length && rows.every(({ index }: IndexedFile, position: number): boolean => nextRows[position].index === index);
+        }) });
     readonly basename: (path: string) => string = basename;
     readonly documentNeedsReview: (analysis: SupportingDocument) => boolean = documentNeedsReview;
 
@@ -304,6 +317,7 @@ export class DocumentImports {
                 return;
             }
             if (result.status === 'ready') {
+                this.aiCurrency.set(this.currencyPreferenceService.currency() ?? '');
                 this.aiReview.set({ context, result });
             } else {
                 this.finishAiRequest(context, result.status === 'cancelled' ? 'AI analysis cancelled.' : result.error, result.status === 'failed');

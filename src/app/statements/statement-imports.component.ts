@@ -258,7 +258,7 @@ export class StatementImports {
             { field: 'direction', text: 'Direction', type: 'custom', template: 'direction' }
         ];
         if (originalAmount) {
-            columns.push({ field: 'reportedOriginalAmount', text: 'Reported original amount', type: 'custom', template: 'original-amount' });
+            columns.push({ field: 'reportedOriginalAmount', text: 'Original or account amount', type: 'custom', template: 'original-amount' });
         }
         columns.push({ field: 'rowId', text: 'Actions', type: 'custom', template: 'actions' });
         return { columns };

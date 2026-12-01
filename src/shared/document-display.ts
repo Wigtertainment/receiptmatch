@@ -18,11 +18,14 @@ export function formatDocumentTotal({ sections, issues }: SupportingDocument): s
     }
 
     const total: Money = { ...first, currency: first.currency };
-    const flagged: Set<string | null> = new Set(issues.filter((issue: DocumentIssue): boolean => issue.code !== 'reconstructed-total').map((issue: DocumentIssue): string | null => issue.fieldId));
+    const flagged: Set<string | null> = new Set(issues
+        .filter((issue: DocumentIssue): boolean => issue.code !== 'reconstructed-total').map((issue: DocumentIssue): string | null => issue.fieldId));
+    const errors: Set<string | null> = new Set(issues
+        .filter((issue: DocumentIssue): boolean => issue.severity === 'error').map((issue: DocumentIssue): string | null => issue.fieldId));
     const consistent: boolean = totals.every(({ id, candidates }: DocumentAmount): boolean => {
         const candidate: DocumentAmountCandidate = candidates[0];
-        return candidates.length === 1 && !!candidate.currency && !flagged.has(id) &&
+        return candidates.length === 1 && !!candidate.currency && !errors.has(id) &&
             sameMoneyValue(total, { ...candidate, currency: candidate.currency });
     });
-    return consistent ? formatMoney(total) : null;
+    return consistent && totals.some(({ id }: DocumentAmount): boolean => !flagged.has(id)) ? formatMoney(total) : null;
 }
