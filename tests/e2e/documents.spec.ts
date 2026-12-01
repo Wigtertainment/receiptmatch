@@ -284,7 +284,8 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 		await failedRow.getByText("No single billed total", { exact: true }).waitFor();
 		const pdf: Locator = await openFile(report, "a.PDF");
 		await pdf.getByRole("heading", { name: "Extracted fields" }).waitFor();
-		const total: Locator = await openDetails(pdf, /Billed total/i);
+		const total: Locator = pdf.locator('.document-field').filter({ has: page.getByText('Billed total', { exact: true }) });
+		await total.locator('.field-summary button').press('Enter');
 		await total
 			.getByText(/EUR\s*73[.,]25|73[.,]25\s*EUR/)
 			.first()
@@ -300,11 +301,11 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 			.first()
 			.waitFor();
 		await pdf
-			.locator("summary")
+			.locator(".field-summary button")
 			.filter({ hasText: /Due date.*Ambiguous/i })
 			.waitFor();
 		await pdf
-			.locator("summary")
+			.locator(".field-summary button")
 			.filter({ hasText: /Order reference.*No value found/i })
 			.waitFor();
 		const raw: Locator = await openDetails(pdf, /^Source text/);
@@ -356,7 +357,7 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 		await closeFile(broken);
 		const pdf: Locator = await openFile(report, "a.PDF");
 		await pdf
-			.locator("summary")
+			.locator(".field-summary button")
 			.filter({ hasText: /Invoice reference.*SYNTHETIC-PDF/ })
 			.waitFor();
 		await closeFile(pdf);

@@ -195,7 +195,7 @@ export class DocumentImports {
         const selection: IFileSelection | null = this.selectedFile();
         return selection?.workspaceKey === this.workspaceKey() ? this.fileRows().get(selection.reportId)?.[selection.index] : undefined;
     });
-    readonly detailsDrawerSize: DrawerSize.md = DrawerSize.md;
+    readonly detailsDrawerSize: DrawerSize.lg = DrawerSize.lg;
     readonly fileColumns: TableConfig<IndexedFile> = { columns: [
         { field: 'index', text: 'Document', type: 'custom', template: 'name' },
         { field: 'index', text: 'Billed total', type: 'custom', template: 'total' },

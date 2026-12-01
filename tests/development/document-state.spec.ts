@@ -118,11 +118,14 @@ test('shows the same current receipt total in Sources and Match suggestions', as
 
 		await sourceRow.getByRole('button', { name: 'Show details for Orchard-Workshop.pdf' }).click();
 		const drawer: Locator = page.getByRole('dialog', { name: 'Orchard-Workshop.pdf' });
-		const summary: Locator = drawer.locator('summary').filter({ hasText: 'Billed total' });
+		const field: Locator = drawer.locator('.document-field').filter({ has: page.getByText('Billed total', { exact: true }) });
+		const summary: Locator = field.locator('.field-summary button');
+		const correction: Locator = field.getByRole('button', { name: 'Correct value', exact: true });
 		await expect(summary).toContainText(/108[.,]20/);
+		await expect(summary).toHaveAttribute('aria-expanded', 'false');
+		await expect(correction).toBeVisible();
 		await summary.click();
 		await expect(drawer.getByText('Original values', { exact: true })).toBeVisible();
-		const field: Locator = summary.locator('..');
 		const evidence: Locator = field.locator('.field-evidence');
 		await expect(evidence).not.toHaveAttribute('open');
 		await expect(field.locator('.evidence-list')).toHaveCount(0);
@@ -141,8 +144,18 @@ test('shows the same current receipt total in Sources and Match suggestions', as
 		const analysis: Locator = drawer.locator('app-document-analysis');
 		expect(await analysis.evaluate((element: HTMLElement): boolean => element.scrollWidth <= element.clientWidth)).toBe(true);
 		await page.setViewportSize({ width: 1440, height: 1000 });
-		await drawer.getByRole('button', { name: 'Correct value' }).click();
+		await expect.poll((): Promise<number> => drawer.evaluate((element: HTMLElement): number => element.getBoundingClientRect().width)).toBeGreaterThan(640);
+		await expect.poll((): Promise<boolean> => field.evaluate((row: HTMLElement): boolean => {
+			const label: DOMRect = row.querySelector('.field-summary')!.getBoundingClientRect();
+			const actions: DOMRect = row.querySelector('.field-actions')!.getBoundingClientRect();
+			return actions.left >= label.right - 1 && actions.top < label.bottom && actions.bottom > label.top;
+		})).toBe(true);
+		await summary.press('Enter');
+		await expect(summary).toHaveAttribute('aria-expanded', 'false');
+		await correction.click();
+		await expect(summary).toHaveAttribute('aria-expanded', 'true');
 		const editor: Locator = drawer.getByRole('region', { name: 'Correct document field' });
+		await expect(editor.getByRole('heading')).toBeFocused();
 		const decimal: string = await page.evaluate((): string => new Intl.NumberFormat().formatToParts(1.1).find((part: Intl.NumberFormatPart): boolean => part.type === 'decimal')?.value ?? '.');
 		await editor.getByLabel('Amount', { exact: true }).fill('118' + decimal + '90');
 		await editor.getByRole('button', { name: 'Apply correction' }).click();

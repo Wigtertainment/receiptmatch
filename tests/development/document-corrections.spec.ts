@@ -56,8 +56,9 @@ test('corrects merchant, reference and currency values and supplies missing fiel
 
 	async function openField(scope: Locator, role: string): Promise<Locator> {
 		const field: Locator = scope.locator('.document-field').filter({ has: page.getByText(role, { exact: true }) });
-		if (await field.getAttribute('open') === null) {
-			await field.locator(':scope > summary').press('Enter');
+		const summary: Locator = field.locator('.field-summary button');
+		if (await summary.getAttribute('aria-expanded') === 'false') {
+			await summary.press('Enter');
 		}
 		await expect(field.locator('.field-body')).toBeVisible();
 		return field;

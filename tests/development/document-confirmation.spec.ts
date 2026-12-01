@@ -75,8 +75,9 @@ test('confirms document fields in both views, preserves evidence and persists wi
 
 	async function openField(scope: Locator, role: string): Promise<Locator> {
 		const field: Locator = scope.locator('.document-field').filter({ has: page.getByText(role, { exact: true }) });
-		if (await field.getAttribute('open') === null) {
-			await field.locator(':scope > summary').press('Enter');
+		const summary: Locator = field.locator('.field-summary button');
+		if (await summary.getAttribute('aria-expanded') === 'false') {
+			await summary.press('Enter');
 		}
 		await expect(field.locator('.field-body')).toBeVisible();
 		return field;
@@ -87,9 +88,9 @@ test('confirms document fields in both views, preserves evidence and persists wi
 		let drawer: Locator = await openDocument();
 		const billedTotals: Locator = drawer.locator('.document-field').filter({ has: page.getByText('Billed total', { exact: true }) });
 		const firstTotal: Locator = billedTotals.first();
-		await firstTotal.locator(':scope > summary').press('Enter');
 		await firstTotal.getByRole('button', { name: 'Confirm value', exact: true }).press('Enter');
 		await expect(firstTotal.getByText('Confirmed by you', { exact: true })).toBeVisible();
+		await expect(firstTotal.locator('.field-summary button')).toHaveAttribute('aria-expanded', 'false');
 		await expect(billedTotals.last().getByText('Review needed', { exact: true })).toBeVisible();
 		let merchantField: Locator = await openField(drawer, 'Merchant');
 		await expect(merchantField.locator('.field-warning')).toHaveText('Review needed');
