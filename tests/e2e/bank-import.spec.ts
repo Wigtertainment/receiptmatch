@@ -460,7 +460,7 @@ test('packaged Electron bank import', async ({ bankImport: { root, report, launc
 		await expect(draft).toHaveCount(0);
 		const transaction: Locator = page.getByTestId('transactions-table').getByRole('row', { name: /Cedar Tools/ });
 		await expect(transaction.getByText('Corrected', { exact: true })).toBeVisible();
-		await expect(transaction.getByText(/256[.,]20/)).toBeVisible();
+		await expect(transaction.locator('.amount-cell')).toHaveText([/256[.,]20/, /256[.,]20/]);
 		await expect(transaction.getByRole('button', { name: 'Correct booking details' })).toBeFocused();
 		await page.getByRole('button', { name: 'Match suggestions' }).click();
 		await expect(page.getByRole('row', { name: /Cedar Tools/ })).toBeVisible();

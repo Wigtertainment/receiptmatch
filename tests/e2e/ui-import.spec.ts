@@ -1110,8 +1110,9 @@ test('packaged Electron bank import interface', async ({ uiImport: { playwright,
 			assert.equal(normalized(await rows.nth(index).locator('td').nth(3).textContent()), direction);
 		}
 		assert.equal(normalized(await rows.nth(0).locator('.amount-cell').nth(1).textContent()), '-18,07 USD');
-		assert.equal(normalized(await rows.nth(1).locator('.amount-cell').nth(1).textContent()), 'Unknown');
+		assert.equal(normalized(await rows.nth(1).locator('.amount-cell').nth(1).textContent()), '-13,07 EUR');
 		assert.equal(normalized(await rows.nth(2).locator('.amount-cell').nth(1).textContent()), '4,19 EUR');
+		assert.equal(normalized(await rows.nth(3).locator('.amount-cell').nth(1).textContent()), '27,53 EUR');
 		await page.getByRole('button', { name: 'Statement details', exact: true }).click();
 		assert.equal(normalized(await page.locator('.account-list dd').textContent()), 'Unknown account reference');
 		await rows.first().getByRole('button', { name: 'Source details', exact: true }).click();
