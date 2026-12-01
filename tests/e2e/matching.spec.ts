@@ -242,8 +242,7 @@ test('packaged match suggestions from import through keyboard review and reopeni
 			const receipt: Locator = documents.getByRole('button', { name: 'Show details for restaurant-receipt.pdf', exact: true });
 			await receipt.click();
 			const analysis: Locator = reopened.getByRole('dialog', { name: 'restaurant-receipt.pdf', exact: true });
-			const amountField: Locator = analysis.locator('details').filter({ has: reopened.getByText('Billed total', { exact: true }) });
-			await amountField.locator('summary').first().click();
+			const amountField: Locator = analysis.locator('.document-field').filter({ has: reopened.getByText('Billed total', { exact: true }) });
 			await amountField.getByRole('button', { name: 'Correct value' }).press('Enter');
 			const editor: Locator = analysis.getByRole('region', { name: 'Correct document field' });
 			await expect(editor.getByRole('heading')).toBeFocused();
@@ -255,8 +254,7 @@ test('packaged match suggestions from import through keyboard review and reopeni
 			await expect(amountField.getByText('Original values', { exact: true })).toBeVisible();
 			await expect(amountField.getByText(/142[.,]00/).first()).toBeVisible();
 			await editor.getByRole('button', { name: 'Close', exact: true }).click();
-			const dateField: Locator = analysis.locator('details').filter({ has: reopened.getByText('Issue date', { exact: true }) });
-			await dateField.locator('summary').first().click();
+			const dateField: Locator = analysis.locator('.document-field').filter({ has: reopened.getByText('Issue date', { exact: true }) });
 			await dateField.getByRole('button', { name: 'Correct value' }).click();
 			await editor.getByLabel('Date', { exact: true }).fill('2032-02-24');
 			await editor.getByRole('button', { name: 'Apply correction' }).click();

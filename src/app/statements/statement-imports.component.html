@@ -473,7 +473,7 @@
 					</ng-template>
 					<ng-template wigTemplate="direction" let-row="item">{{ direction(row.direction) }}</ng-template>
 					<ng-template wigTemplate="original-amount" let-row="item">
-						<span class="amount-cell">{{ money(row.reportedOriginalAmount?.value ?? null) }}</span>
+						<span class="amount-cell">{{ money(row.reportedOriginalAmount?.value ?? row.accountAmount?.value ?? null) }}</span>
 					</ng-template>
 					<ng-template wigTemplate="actions" let-row="item">
 						<ng-container [ngTemplateOutlet]="bookingActions" [ngTemplateOutletContext]="{ $implicit: row.rowId }" />
@@ -522,7 +522,7 @@
 					</ng-template>
 					<ng-template wigTemplate="direction" let-row="item">{{ direction(row.direction) }}</ng-template>
 					<ng-template wigTemplate="original-amount" let-row="item">
-						<span class="amount-cell">{{ money(row.reportedOriginalAmount?.value ?? null) }}</span>
+						<span class="amount-cell">{{ money(row.reportedOriginalAmount?.value ?? row.accountAmount?.value ?? null) }}</span>
 					</ng-template>
 					<ng-template wigTemplate="actions" let-row="item">
 						<ng-container [ngTemplateOutlet]="bookingActions" [ngTemplateOutletContext]="{ $implicit: row.rowId }" />

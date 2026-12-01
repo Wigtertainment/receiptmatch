@@ -1,7 +1,10 @@
 import { Component, DestroyRef, computed, effect, inject, input, signal, type EffectCleanupRegisterFn, type WritableSignal, type InputSignal, type Signal } from '@angular/core';
+import { WigDropdownComponent } from '@wigtertainment-ltd/comp-lib';
+import { DefaultCurrencyPreferenceService } from '../shared/default-currency-preference.service.js';
 import type { LocalOcrRequest, LocalOcrStatus } from '../../shared/local-ocr-settings.js';
 
 type SettingsChange = Exclude<LocalOcrRequest, Record<'type', 'status' | 'cancel-nuextract'>>;
+interface ICurrencyOption { label: string; code: string }
 
 const changeErrors: Record<SettingsChange['type'], string> = {
 	'install-nuextract': 'NuExtract3 could not be downloaded or installed. Try again.',
@@ -20,7 +23,7 @@ const gpuMessages: Record<LocalOcrStatus['gpu'], string> = {
 };
 
 @Component({
-	selector: 'app-local-ocr-settings', standalone: true, templateUrl: './local-ocr-settings.component.html',
+	selector: 'app-local-ocr-settings', standalone: true, imports: [WigDropdownComponent], templateUrl: './local-ocr-settings.component.html',
 })
 export class LocalOcrSettings {
 	constructor() {
@@ -43,6 +46,12 @@ export class LocalOcrSettings {
 	}
 
 	readonly active: InputSignal<boolean> = input.required<boolean>();
+	private readonly currencyPreferenceService: DefaultCurrencyPreferenceService = inject(DefaultCurrencyPreferenceService);
+	private readonly currencyNames: Intl.DisplayNames = new Intl.DisplayNames('en', { type: 'currency' });
+	readonly currencyOptions: ICurrencyOption[] = this.currencyPreferenceService.currencyCodes.map((code: string): ICurrencyOption =>
+		({ code, label: `${code} · ${this.currencyNames.of(code) ?? code}` }));
+	readonly defaultCurrency: Signal<string | null> = this.currencyPreferenceService.currency;
+	readonly currencySaveError: WritableSignal<boolean> = signal(false);
 	readonly status: WritableSignal<LocalOcrStatus | null> = signal<LocalOcrStatus | null>(null);
 	private readonly changing: WritableSignal<boolean> = signal(false);
 	readonly cancelling: WritableSignal<boolean> = signal(false);
@@ -52,6 +61,15 @@ export class LocalOcrSettings {
 	private refreshId: number = 0;
 	private disposed: boolean = false;
 	private cancellationRequested: boolean = false;
+
+	saveDefaultCurrency(currency: string | null): void {
+		try {
+			this.currencyPreferenceService.saveCurrency(currency);
+			this.currencySaveError.set(false);
+		} catch {
+			this.currencySaveError.set(true);
+		}
+	}
 
 	size(bytes: number): string {
 		const unit: "gigabyte" | "megabyte" = bytes >= 1_000_000_000 ? 'gigabyte' : 'megabyte';

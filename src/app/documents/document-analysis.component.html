@@ -121,155 +121,182 @@
 		}
 		@for (field of section.fields; track field.id) {
 			@let confirmation = confirmationStates().get(field.id);
-			<details class="document-field" (toggle)="toggleDetail(field.id, $event)">
-				<summary class="field-summary">
-					<span class="field-overview">
-						<span class="field-role">{{ field.role }}</span>
-						<span class="field-value" [class.field-value-missing]="!field.values.length || !!confirmation?.disposition">
-							{{ confirmation?.disposition === 'rejected' ? 'Excluded from matching' : confirmation?.disposition === 'unavailable' ? 'Value not established' : field.values.join(' / ') || 'No value found' }}
-						</span>
-					</span>
-					<span class="field-statuses">
-						@if (field.correction?.corrected && !confirmation?.disposition) {
-							<span class="source-status">Corrected</span>
-						}
-						@if (!confirmation?.disposition && (field.confirmedByUser || confirmation?.confirmed)) {
-							<span class="source-status">Confirmed by you</span>
-						}
-						@if (confirmation?.disposition) {
-							<span class="field-decision-status">{{ confirmation?.disposition === 'rejected' ? 'Incorrect recognition' : 'Not determinable' }}</span>
-						}
-						@if (!confirmation?.disposition && !field.correction?.corrected && field.values.length > 1 && field.reviewNeeded) {
-							<span class="field-warning">Ambiguous</span>
-						} @else if (field.reviewNeeded) {
-							<span class="field-warning">{{ confirmation?.disposition ? 'Unresolved' : 'Review needed' }}</span>
-						} @else if (field.issues.length && !confirmation?.disposition) {
-							<span class="field-decision-status">Information</span>
-						}
-					</span>
-				</summary>
-				@if (openDetails().has(field.id)) {
-					<div class="field-body">
-						@if (confirmation && !field.confirmedByUser && !confirmation.disposition) {
-							<div class="field-confirmation">
-								@if (confirmation.confirmed || !confirmation.issue) {
-									<wig-button
-										#confirmationButton
-										[label]="confirmation.confirmed ? 'Withdraw confirmation' : 'Confirm value'"
-										severity="secondary"
-										[disabled]="busy()"
-										(click)="confirmField(section.id, field.id, !confirmation.confirmed, confirmationButton)"
-									/>
+			@let fieldOpen = openDetails().has(field.id);
+			<div class="document-field">
+				<div class="field-header">
+					<wig-button
+						class="field-summary"
+						[class.field-summary-open]="fieldOpen"
+						[text]="true"
+						[ariaExpanded]="fieldOpen"
+						[ariaControls]="fieldPanelId(field.id)"
+						(click)="toggleField(field.id)"
+					>
+						<span class="field-summary-content">
+							<span class="field-overview">
+								<span class="field-role">{{ field.role }}</span>
+								<span class="field-value" [class.field-value-missing]="!field.values.length || !!confirmation?.disposition">
+									{{ confirmation?.disposition === 'rejected' ? 'Excluded from matching' : confirmation?.disposition === 'unavailable' ? 'Value not established' : field.values.join(' / ') || 'No value found' }}
+								</span>
+							</span>
+							<span class="field-statuses">
+								@if (field.correction?.corrected && !confirmation?.disposition) {
+									<span class="source-status">Corrected</span>
 								}
-								<p class="field-confirmation-help">
-									{{ confirmation.confirmed ? 'You confirmed this field against the original document.' : confirmation.issue || 'Compare this value with the original document before confirming.' }}
-								</p>
-							</div>
-						}
-						@if (confirmation) {
-							<div class="field-decision" [id]="decisionActionsId(field.id)">
-								<div class="field-decision-actions">
+								@if (!confirmation?.disposition && (field.confirmedByUser || confirmation?.confirmed)) {
+									<span class="source-status">Confirmed by you</span>
+								}
+								@if (confirmation?.disposition) {
+									<span class="field-decision-status">{{ confirmation?.disposition === 'rejected' ? 'Incorrect recognition' : 'Not determinable' }}</span>
+								}
+								@if (!confirmation?.disposition && !field.correction?.corrected && field.values.length > 1 && field.reviewNeeded) {
+									<span class="field-warning">Ambiguous</span>
+								} @else if (field.reviewNeeded) {
+									<span class="field-warning">{{ confirmation?.disposition ? 'Unresolved' : 'Review needed' }}</span>
+								} @else if (field.issues.length && !confirmation?.disposition) {
+									<span class="field-decision-status">Information</span>
+								}
+							</span>
+						</span>
+					</wig-button>
+					@if (confirmation || field.correction) {
+						<div class="field-actions" role="group" [attr.aria-label]="field.role + ' actions'">
+							@if (confirmation && !field.confirmedByUser && !confirmation.disposition && (confirmation.confirmed || !confirmation.issue)) {
+								@let confirmLabel = confirmation.confirmed ? 'Withdraw confirmation' : 'Confirm value';
+								<wig-button
+									#confirmationButton
+									[iconName]="confirmation.confirmed ? 'chevron-left' : 'check'"
+									[ariaLabel]="confirmLabel"
+									[buttonTitle]="confirmLabel"
+									[text]="true"
+									[disabled]="busy()"
+									(click)="confirmField(section.id, field.id, !confirmation.confirmed, confirmationButton)"
+								/>
+							}
+							@if (confirmation) {
+								<div class="field-decision-actions" [id]="decisionActionsId(field.id)">
 									@if (confirmation.disposition) {
 										<wig-button
 											#resetDecision
-											label="Reset decision"
-											severity="secondary"
+											iconName="chevron-left"
+											ariaLabel="Reset decision"
+											buttonTitle="Reset decision"
+											[text]="true"
 											[disabled]="busy()"
 											(click)="setDisposition(section.id, field.id, null, resetDecision)"
 										/>
 									} @else {
 										<wig-button
 											#rejectField
-											label="Incorrect recognition"
-											severity="secondary"
+											iconName="close"
+											ariaLabel="Incorrect recognition"
+											buttonTitle="Incorrect recognition"
+											[text]="true"
 											[disabled]="busy()"
 											(click)="setDisposition(section.id, field.id, 'rejected', rejectField)"
 										/>
 										<wig-button
 											#unavailableField
-											label="Not determinable"
-											severity="secondary"
+											iconName="minus"
+											ariaLabel="Not determinable"
+											buttonTitle="Not determinable"
+											[text]="true"
 											[disabled]="busy()"
 											(click)="setDisposition(section.id, field.id, 'unavailable', unavailableField)"
 										/>
 									}
 								</div>
-								<p class="field-decision-help">
-									{{ confirmation.disposition ? 'This field is excluded from matching. The original evidence is retained.' : 'Correct a known value below, or record why this recognition cannot be used.' }}
+							}
+							@if (field.correction; as correction) {
+								<wig-button
+									#correctButton
+									iconName="edit"
+									ariaLabel="Correct value"
+									buttonTitle="Correct value"
+									[text]="true"
+									[disabled]="busy()"
+									[ariaExpanded]="editing()?.key === correction.key"
+									[ariaControls]="editing()?.key === correction.key ? editorId() : null"
+									(click)="startCorrection(correction, correctButton)"
+								/>
+							}
+						</div>
+					}
+				</div>
+				<div [id]="fieldPanelId(field.id)">
+					@if (fieldOpen) {
+						<div class="field-body">
+							@if (confirmation && !field.confirmedByUser && !confirmation.disposition) {
+								<p class="field-confirmation-help">
+									{{ confirmation.confirmed ? 'You confirmed this field against the original document.' : confirmation.issue || 'Compare this value with the original document before confirming.' }}
 								</p>
-							</div>
-						}
-						@if (field.issues.length) {
-							<div class="field-review" [class.field-notes]="!field.reviewNeeded">
-								<h6>{{ field.reviewNeeded ? 'Why this needs review' : 'Extraction notes' }}</h6>
-								<ul class="field-issues">
-									@for (issue of field.issues; track $index) {
-										<li>
-											<p>{{ issue.message }}</p>
-											@if (issue.evidence.length) {
-												@let issueKey = field.id + '/issue/' + $index;
-												<details class="source-details" (toggle)="toggleDetail(issueKey, $event)">
-													<summary>Issue evidence</summary>
-													@if (openDetails().has(issueKey)) {
-														<ng-container [ngTemplateOutlet]="evidenceList" [ngTemplateOutletContext]="{ $implicit: issue.evidence }" />
-													}
-												</details>
-											}
-										</li>
-									}
-								</ul>
-							</div>
-						}
-						@if (field.correction; as correction) {
-							<wig-button
-								#correctButton
-								label="Correct value"
-								severity="secondary"
-								[disabled]="busy()"
-								[ariaExpanded]="editing()?.key === correction.key"
-								[ariaControls]="editing()?.key === correction.key ? editorId() : null"
-								(click)="startCorrection(correction, correctButton)"
-							/>
+							}
+							@if (confirmation) {
+								<p class="field-decision-help">
+									{{ confirmation.disposition ? 'This field is excluded from matching. The original evidence is retained.' : 'Use the header actions to correct the value or record why it cannot be used.' }}
+								</p>
+							}
+							@if (field.issues.length) {
+								<div class="field-review" [class.field-notes]="!field.reviewNeeded">
+									<h6>{{ field.reviewNeeded ? 'Why this needs review' : 'Extraction notes' }}</h6>
+									<ul class="field-issues">
+										@for (issue of field.issues; track $index) {
+											<li>
+												<p>{{ issue.message }}</p>
+												@if (issue.evidence.length) {
+													@let issueKey = field.id + '/issue/' + $index;
+													<details class="source-details" (toggle)="toggleDetail(issueKey, $event)">
+														<summary>Issue evidence</summary>
+														@if (openDetails().has(issueKey)) {
+															<ng-container [ngTemplateOutlet]="evidenceList" [ngTemplateOutletContext]="{ $implicit: issue.evidence }" />
+														}
+													</details>
+												}
+											</li>
+										}
+									</ul>
+								</div>
+							}
 							@if (editing(); as editor) {
-								@if (editor.key === correction.key) {
+								@if (editor.key === field.correction?.key) {
 									<ng-container [ngTemplateOutlet]="correctionForm" [ngTemplateOutletContext]="{ $implicit: editor }" />
 								}
 							}
-						}
-						<dl class="source-facts field-original">
-							@if (confirmation?.disposition) {
-								<div>
-									<dt>Value before decision</dt>
-									<dd>{{ valuesBeforeDecision().get(field.id)?.join(' / ') || 'No value found' }}</dd>
-								</div>
-							}
-							@if (!field.confirmedByUser || field.evidence.length) {
-								<div>
-									<dt>Original text</dt>
-									<dd class="raw-text">{{ field.label }}</dd>
-								</div>
-							}
-							@if (field.originalValues && (field.correction?.corrected || field.originalValues.join(' / ') !== field.values.join(' / '))) {
-								<div>
-									<dt>Original values</dt>
-									<dd>{{ field.originalValues.join(' / ') || 'No value found' }}</dd>
-								</div>
-							}
-						</dl>
-						@if (field.evidence.length) {
-							@let evidenceKey = field.id + '/source';
-							<details class="source-details field-evidence" (toggle)="toggleDetail(evidenceKey, $event)">
-								<summary>
-									Source evidence <span class="evidence-count">({{ field.evidence.length }})</span>
-								</summary>
-								@if (openDetails().has(evidenceKey)) {
-									<ng-container [ngTemplateOutlet]="evidenceList" [ngTemplateOutletContext]="{ $implicit: field.evidence }" />
+							<dl class="source-facts field-original">
+								@if (confirmation?.disposition) {
+									<div>
+										<dt>Value before decision</dt>
+										<dd>{{ valuesBeforeDecision().get(field.id)?.join(' / ') || 'No value found' }}</dd>
+									</div>
 								}
-							</details>
-						}
-					</div>
-				}
-			</details>
+								@if (!field.confirmedByUser || field.evidence.length) {
+									<div>
+										<dt>Original text</dt>
+										<dd class="raw-text">{{ field.label }}</dd>
+									</div>
+								}
+								@if (field.originalValues && (field.correction?.corrected || field.originalValues.join(' / ') !== field.values.join(' / '))) {
+									<div>
+										<dt>Original values</dt>
+										<dd>{{ field.originalValues.join(' / ') || 'No value found' }}</dd>
+									</div>
+								}
+							</dl>
+							@if (field.evidence.length) {
+								@let evidenceKey = field.id + '/source';
+								<details class="source-details field-evidence" (toggle)="toggleDetail(evidenceKey, $event)">
+									<summary>
+										Source evidence <span class="evidence-count">({{ field.evidence.length }})</span>
+									</summary>
+									@if (openDetails().has(evidenceKey)) {
+										<ng-container [ngTemplateOutlet]="evidenceList" [ngTemplateOutletContext]="{ $implicit: field.evidence }" />
+									}
+								</details>
+							}
+						</div>
+					}
+				</div>
+			</div>
 		}
 		@for (missing of section.missingFields; track missing.key) {
 			<div class="document-missing-field">

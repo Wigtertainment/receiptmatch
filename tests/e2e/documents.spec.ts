@@ -267,11 +267,11 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 		await page.waitForFunction((): boolean => window.innerWidth <= 700, undefined, { polling: 50 });
 		const report: Locator = documents().locator("wig-accordion.report-details");
 		await expect(report.getByRole("button", { name: /^mixed ·/ })).toHaveAttribute("aria-expanded", "true");
+		await expect(report.getByRole("cell", { name: "d-copy.pdf", exact: true })).toHaveCount(0);
 		for (const [file, status] of [
 			["a.PDF", "Imported"],
 			["b.PNG", "Imported"],
 			["c.jpeg", "Imported"],
-			["d-copy.pdf", "Skipped"],
 			["e-broken.pdf", "Failed"],
 			["notes.txt", "Unsupported"],
 		]) {
@@ -284,7 +284,8 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 		await failedRow.getByText("No single billed total", { exact: true }).waitFor();
 		const pdf: Locator = await openFile(report, "a.PDF");
 		await pdf.getByRole("heading", { name: "Extracted fields" }).waitFor();
-		const total: Locator = await openDetails(pdf, /Billed total/i);
+		const total: Locator = pdf.locator('.document-field').filter({ has: page.getByText('Billed total', { exact: true }) });
+		await total.locator('.field-summary button').press('Enter');
 		await total
 			.getByText(/EUR\s*73[.,]25|73[.,]25\s*EUR/)
 			.first()
@@ -300,11 +301,11 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 			.first()
 			.waitFor();
 		await pdf
-			.locator("summary")
+			.locator(".field-summary button")
 			.filter({ hasText: /Due date.*Ambiguous/i })
 			.waitFor();
 		await pdf
-			.locator("summary")
+			.locator(".field-summary button")
 			.filter({ hasText: /Order reference.*No value found/i })
 			.waitFor();
 		const raw: Locator = await openDetails(pdf, /^Source text/);
@@ -356,7 +357,7 @@ test("packaged supporting document import", async ({ documentImport: { root, lau
 		await closeFile(broken);
 		const pdf: Locator = await openFile(report, "a.PDF");
 		await pdf
-			.locator("summary")
+			.locator(".field-summary button")
 			.filter({ hasText: /Invoice reference.*SYNTHETIC-PDF/ })
 			.waitFor();
 		await closeFile(pdf);

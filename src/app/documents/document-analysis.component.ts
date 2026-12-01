@@ -326,12 +326,20 @@ export class DocumentAnalysis {
     }
 
     toggleDetail(id: string, event: Event): void {
-        if (!expanded(event) && this.edit()?.field.target.fieldId === id) {
+        this.setDetailOpen(id, expanded(event));
+    }
+
+    toggleField(id: string): void {
+        this.setDetailOpen(id, !this.openDetails().has(id));
+    }
+
+    private setDetailOpen(id: string, open: boolean): void {
+        if (!open && this.edit()?.field.target.fieldId === id) {
             this.edit.set(null);
         }
         this.openDetails.update((current: ReadonlySet<string>): Set<string> => {
             const next: Set<string> = new Set(current);
-            if (expanded(event)) {
+            if (open) {
                 next.add(id);
             } else {
                 for (const key of next) {
@@ -350,6 +358,10 @@ export class DocumentAnalysis {
 
     decisionActionsId(fieldId: string): string {
         return `field-decision-${this.documentId()}-${fieldId}`;
+    }
+
+    fieldPanelId(fieldId: string): string {
+        return `field-panel-${this.documentId()}-${fieldId}`;
     }
 
     setDisposition(sectionId: string, fieldId: string, disposition: DocumentFieldDisposition | null, trigger: WigButtonComponent): void {
@@ -382,6 +394,9 @@ export class DocumentAnalysis {
     startCorrection(field: IFieldCorrectionView, trigger: WigButtonComponent): void {
         if (this.busy()) {
             return;
+        }
+        if (field.target.fieldId && !this.openDetails().has(field.target.fieldId)) {
+            this.setDetailOpen(field.target.fieldId, true);
         }
         this.correctionError.set(null);
         this.edit.set({ field, trigger: trigger.nativeButton, originalRevision: field.corrected?.revision });

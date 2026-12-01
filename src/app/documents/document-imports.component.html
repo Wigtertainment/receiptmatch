@@ -65,11 +65,11 @@
 										}
 									</ul>
 								}
-								@if (record.files.length) {
+								@if (tableRows().reports.get(report.id); as rows) {
 									<wig-table
 										class="document-table"
 										[ariaLabel]="'Files in ' + basename(report.folderPath)"
-										[data]="tableRows().reports.get(report.id) ?? []"
+										[data]="rows"
 										[config]="fileColumns"
 										[insideCard]="false"
 									>
@@ -164,8 +164,6 @@
 											}
 										</ng-template>
 									</wig-table>
-								} @else {
-									<p class="muted">No file results were recorded.</p>
 								}
 							} @else if (detailsError()) {
 								<wig-alert type="error" text="Document details could not be loaded." />
