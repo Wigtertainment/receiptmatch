@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Locator, type Page, type T
 	type PlaywrightWorkerArgs, type PlaywrightWorkerOptions } from '@playwright/test';
 import { interpretSupportingDocument } from '../../electron/documents/interpret.js';
 import { createWorkspace, newMetadata } from '../../electron/store.js';
-import type { BankImportInput, PositionedSpan } from '../../src/shared/bank-import.js';
+import type { BankImportInput, ImportPage, PositionedSpan } from '../../src/shared/bank-import.js';
 import type { DocumentSection } from '../../src/shared/supporting-document.js';
 import type { StoredSupportingDocument } from '../../src/shared/workspace-documents.js';
 import { documentRun, retainedBank, retainedDocument } from '../unit/document-fixtures.js';
@@ -17,23 +17,30 @@ test('confirms document fields in both views, preserves evidence and persists wi
 	await mkdir(root, { recursive: true });
 	const workspaceFile: string = path.join(root, 'review.receiptmatch');
 	const receipt: StoredSupportingDocument = retainedDocument(root, 'review.pdf');
-	const lines: string[] = ['Invoice', 'Merchant: Orchard Workshop', 'Invoice Number: SYNTHETIC-A', 'Invoice Date: 2032-02-28',
-		'Invoice Total: EUR 73.25', 'Tax: $1.00', 'Invoice Total: EUR 73.25', 'Due Date: 05/06/2032', 'Order Number:'];
+	const pages: string[][] = [
+		['Billing Summary', 'Billing Number: SYNTHETIC-SUMMARY', 'Document Date: 2032-02-28'],
+		['Invoice', 'Merchant: Orchard Workshop', 'Invoice Number: SYNTHETIC-A', 'Invoice Date: 2032-02-28',
+			'Invoice Total: EUR 73.25', 'Tax: $1.00', 'Invoice Total: EUR 73.25', 'Due Date: 05/06/2032', 'Order Number:']
+	];
 	const pdf: PDFDocument = await PDFDocument.create();
 	const font: PDFFont = await pdf.embedFont(StandardFonts.Helvetica);
-	const pdfPage: PDFPage = pdf.addPage([600, 800]);
-	for (const [index, line] of lines.entries()) {
-		pdfPage.drawText(line, { x: 30, y: 760 - index * 25, size: 12, font });
+	for (const lines of pages) {
+		const pdfPage: PDFPage = pdf.addPage([600, 800]);
+		for (const [index, line] of lines.entries()) {
+			pdfPage.drawText(line, { x: 30, y: 760 - index * 25, size: 12, font });
+		}
 	}
 	const bytes: Uint8Array = await pdf.save();
 	await writeFile(receipt.filePath, bytes);
 	const input: BankImportInput = receipt.result.input!;
 	input.source.sha256 = createHash('sha256').update(bytes).digest('hex');
-	input.pages[0].spans = lines.map((text: string, index: number): PositionedSpan => ({
-		text, region: { x: 30, y: 30 + index * 25, width: 540, height: 12 }, method: 'embedded-text',
+	input.pages = pages.map((lines: string[], pageIndex: number): ImportPage => ({
+		...input.pages[0], pageId: `page-${pageIndex + 1}`, pageNumber: pageIndex + 1,
+		spans: lines.map((text: string, index: number): PositionedSpan => ({ text, region: { x: 30, y: 30 + index * 25, width: 540, height: 12 }, method: 'embedded-text' }))
 	}));
 	receipt.result = interpretSupportingDocument(input);
-	const section: DocumentSection = receipt.result.sections[0];
+	expect(receipt.result.sections).toHaveLength(2);
+	const section: DocumentSection = receipt.result.sections[1];
 	const merchant: DocumentSection['merchants'][number] = section.merchants[0];
 	receipt.result.issues.push({ code: 'unconfirmed-merchant', severity: 'warning', message: 'Review the supplier name against the original document.',
 		sectionId: section.sectionId, fieldId: merchant.id, field: 'merchant', evidence: merchant.evidence });
@@ -124,6 +131,7 @@ test('confirms document fields in both views, preserves evidence and persists wi
 		await app!.close();
 		app = undefined;
 		await launch();
+		await expect(page.getByRole('row', { name: /review\.pdf/ })).toContainText(/(?:EUR\s*73[.,]25|73[.,]25\s*EUR)/);
 		drawer = await openDocument();
 		merchantField = await openField(drawer, 'Merchant');
 		await expect(merchantField.locator('.source-status')).toHaveText('Confirmed by you');

@@ -153,6 +153,17 @@ test('two invoices on the same page keep independent references and totals', ():
 	assert.deepEqual(references(result.sections[1], 'invoice'), ['SYNTHETIC-SECOND']);
 	assert.deepEqual(amounts(result.sections[0], 'billed-total'), [{ coefficient: '2100', scale: 2, currency: 'EUR' }]);
 	assert.deepEqual(amounts(result.sections[1], 'billed-total'), [{ coefficient: '3200', scale: 2, currency: 'EUR' }]);
+	assert.equal(formatDocumentTotal(result), null);
+});
+
+test('a summary without a total does not hide the amount in a later invoice section', (): void => {
+	const result: SupportingDocument = interpretSupportingDocument(document(
+		['Billing Summary', 'Billing Number: SYNTHETIC-SUMMARY', 'Document Date: 2032-05-20'],
+		['Invoice', 'Invoice Number: SYNTHETIC-INVOICE', 'Invoice Date: 2032-05-20', 'Subtotal: EUR 8.39', 'Tax: EUR 1.60', 'Invoice Total: EUR 9.99']
+	));
+	assert.equal(result.sections.length, 2);
+	assert.deepEqual(amounts(result.sections[0], 'billed-total'), []);
+	assert.equal(formatDocumentTotal(result), formatMoney({ coefficient: '999', scale: 2, currency: 'EUR' }));
 });
 
 test('a repeated invoice heading with the same reference across pages remains a continuation', (): void => {

@@ -8,10 +8,12 @@ type DocumentAmountCandidate = DocumentAmount['candidates'][number];
 export const recoveredReceiptTaxPrefix: "recovered-receipt-tax-" = 'recovered-receipt-tax-';
 
 export function formatDocumentTotal({ sections, issues }: SupportingDocument): string | null {
-    if (sections.length !== 1) {
+    const billedSections: DocumentSection[] = sections.filter(({ amounts }: DocumentSection): boolean =>
+        amounts.some(({ role, candidates }: DocumentAmount): boolean => role === 'billed-total' && candidates.length > 0));
+    if (billedSections.length !== 1) {
         return null;
     }
-    const totals: DocumentAmount[] = sections[0].amounts.filter((field: DocumentAmount): boolean => field.role === 'billed-total');
+    const totals: DocumentAmount[] = billedSections[0].amounts.filter((field: DocumentAmount): boolean => field.role === 'billed-total');
     const first: DocumentAmountCandidate = totals[0]?.candidates[0];
     if (!first?.currency) {
         return null;
