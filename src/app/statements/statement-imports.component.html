@@ -78,15 +78,13 @@
 					<p>The statement could not be imported.</p>
 				}
 				@case ('unsupported') {
-					<p>{{ state().statementFallback?.stage === 'offer' ? 'The built-in import could not read this statement layout.' : 'This statement is not supported.' }}</p>
+					<p>{{ state().statementFallback?.stage === 'offer' ? 'The statement was not imported.' : 'This statement is not supported.' }}</p>
 				}
 			}
 			@if (outcome.status === 'failed' || outcome.status === 'unsupported') {
 				<ul>
 					@for (issue of outcome.issues; track $index) {
-						@if (state().statementFallback?.stage !== 'offer' || issue.code !== 'unsupported-bank') {
-							<li>{{ issue.message }}</li>
-						}
+						<li>{{ issue.message }}</li>
 					}
 				</ul>
 			}
@@ -95,16 +93,34 @@
 	@if (state().statementFallback; as fallback) {
 		@if (fallback.stage === 'offer' && !state().statementImport) {
 			<section class="statement-ai-panel" aria-labelledby="statement-ai-offer-heading" data-testid="statement-ai-offer">
-				<h3 id="statement-ai-offer-heading">Read this statement with local AI</h3>
+				<h3 id="statement-ai-offer-heading">{{ fallback.adapters.length ? 'Choose a bank adapter' : 'Read this statement with local AI' }}</h3>
 				<p class="file-location">{{ fallback.fileName }}</p>
-				<p>NuExtract3 runs on your device. You can review its suggestions before importing.</p>
+				@if (fallback.adapters.length) {
+					<p>Choose the bank that issued this statement. If the layout matches, the statement will be imported.</p>
+					<div class="statement-ai-actions">
+						@for (adapter of fallback.adapters; track adapter.adapterId) {
+							<wig-button
+								#adapterAction
+								[label]="'Try ' + bankName(adapter.bankId)"
+								(click)="workspaceCommand.emit({ type: 'try-statement-adapter', token: fallback.token, adapterId: adapter.adapterId })"
+								[disabled]="state().busy"
+							/>
+						}
+					</div>
+				}
+				@if (fallback.localAi) {
+					<p>NuExtract3 runs on your device. You can review its suggestions before importing.</p>
+				}
 				<div class="statement-ai-actions">
-					<wig-button
-						#aiOfferAction
-						label="Try with local AI"
-						(click)="workspaceCommand.emit({ type: 'try-statement-ai', token: fallback.token })"
-						[disabled]="state().busy"
-					/>
+					@if (fallback.localAi) {
+						<wig-button
+							#aiOfferAction
+							label="Try with local AI"
+							[severity]="fallback.adapters.length ? 'secondary' : 'primary'"
+							(click)="workspaceCommand.emit({ type: 'try-statement-ai', token: fallback.token })"
+							[disabled]="state().busy"
+						/>
+					}
 					<wig-button
 						label="Discard statement"
 						severity="secondary"
@@ -231,7 +247,7 @@
 						>{{ archived ? 'Archived analysis' : record.result.status === 'partial' ? 'Partial import' : 'Complete import' }}</span
 					>
 					@if (record.result.adapter; as adapter) {
-						<span>Adapter · {{ adapter.bankId === 'revolut' ? 'Revolut' : adapter.bankId === 'airwallex' ? 'Airwallex' : adapter.bankId }}</span>
+						<span>Adapter · {{ bankName(adapter.bankId) }}</span>
 					} @else if (record.result.localRecognition; as recognition) {
 						<span>Local AI · {{ recognition.model === 'nuextract3' ? 'NuExtract3' : 'PaddleOCR-VL 1.6' }}</span>
 					}

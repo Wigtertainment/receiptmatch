@@ -46,7 +46,7 @@ function fixture(root: string, recognize?: IStatementFallback['run'], cancelSele
             return Promise.resolve({ status: 'skipped', importId: record.id });
         }
         return Promise.resolve({ status: 'unsupported', issues: [importIssue('unsupported-bank', 'No configured adapter.')], fallback: {
-            filePath: record.filePath, run: recognize ?? ((): Promise<StatementFallbackResult> => Promise.resolve({ status: 'proposed', record }))
+            filePath: record.filePath, adapters: [], run: recognize ?? ((): Promise<StatementFallbackResult> => Promise.resolve({ status: 'proposed', record }))
         } });
     } };
     return { session: new WorkspaceSession(dialogs, undefined, statementImportService), dialogs, record, savedFile };
@@ -133,7 +133,7 @@ test('rejects a changed PDF at confirmation and invalidates offers when switchin
 
 test('preserves the offer on unavailable recognition and cancellation until the user discards it', async (): Promise<void> => {
     let attempt: number = 0;
-    const { session }: ReturnType<typeof fixture> = fixture(tmpdir(), ({ signal }: Parameters<IStatementFallback['run']>[0]): Promise<StatementFallbackResult> => {
+    const { session }: ReturnType<typeof fixture> = fixture(tmpdir(), ({ signal }: Parameters<NonNullable<IStatementFallback['run']>>[0]): Promise<StatementFallbackResult> => {
         if (++attempt === 1) {
             return Promise.resolve({ status: 'unavailable', issues: [importIssue('model-unavailable', 'Install NuExtract3.')] });
         }

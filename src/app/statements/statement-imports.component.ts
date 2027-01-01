@@ -36,6 +36,7 @@ type SourcePage = NonNullable<BankImportResult['sourceProvenance']>['pages'][num
 interface IStatementAiView {
     stage: NonNullable<IWorkspaceState['statementFallback']>['stage'] | undefined;
     importing: boolean;
+    localAi: boolean;
     loadRevision: number | undefined;
 }
 interface IStatementOption { id: string; label: string }
@@ -84,6 +85,7 @@ export class StatementImports {
     private readonly importAction: Signal<WigButtonComponent | undefined> = viewChild<WigButtonComponent>('importAction');
     private readonly cancelImportAction: Signal<WigButtonComponent | undefined> = viewChild<WigButtonComponent>('cancelImportAction');
     private readonly aiOfferAction: Signal<WigButtonComponent | undefined> = viewChild<WigButtonComponent>('aiOfferAction');
+    private readonly adapterAction: Signal<WigButtonComponent | undefined> = viewChild<WigButtonComponent>('adapterAction');
     private readonly aiReviewHeading: Signal<ElementRef<HTMLHeadingElement> | undefined> = viewChild<ElementRef<HTMLHeadingElement>>('aiReviewHeading');
     private previousAiView: IStatementAiView | undefined;
     readonly records: WritableSignal<StoredBankImport[]> = signal<StoredBankImport[]>([]);
@@ -264,12 +266,16 @@ export class StatementImports {
         return { columns };
     }
 
+    bankName(bankId: string): string {
+        return bankId === 'revolut' ? 'Revolut' : bankId === 'airwallex' ? 'Airwallex' : bankId;
+    }
+
     private focusAfterAiTransition(): void {
         const state: IWorkspaceState = this.state();
         const previous: typeof this.previousAiView = this.previousAiView;
         const stage: NonNullable<typeof this.previousAiView>['stage'] = state.statementFallback?.stage;
         const loadRevision: number | undefined = state.workspace?.loadRevision;
-        this.previousAiView = { stage, importing: !!state.statementImport, loadRevision };
+        this.previousAiView = { stage, importing: !!state.statementImport, localAi: !!state.statementImport?.localAi, loadRevision };
         if (previous?.loadRevision !== loadRevision) {
             return;
         }
@@ -282,7 +288,8 @@ export class StatementImports {
         if (stage === 'review' && (previous?.stage !== 'review' || previous.importing)) {
             this.aiReviewHeading()?.nativeElement.focus();
         } else if (stage === 'offer' && previous?.importing) {
-            this.aiOfferAction()?.nativeButton.focus();
+            const action: WigButtonComponent | undefined = previous.localAi ? this.aiOfferAction() : this.adapterAction() ?? this.aiOfferAction();
+            action?.nativeButton.focus();
         } else if (!stage && previous?.stage) {
             this.importAction()?.nativeButton.focus();
         }

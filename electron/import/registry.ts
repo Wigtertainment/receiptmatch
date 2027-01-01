@@ -15,7 +15,7 @@ import type { ZodSafeParseResult } from 'zod';
 
 export const BUILTIN_BANK_ADAPTERS: readonly IBankAdapter[] = [revolutAdapter, airwallexAdapter];
 
-export function parseBankStatement(payload: unknown, adapters: readonly IBankAdapter[] = BUILTIN_BANK_ADAPTERS): BankImportResult {
+export function parseBankStatement(payload: unknown, adapters: readonly IBankAdapter[] = BUILTIN_BANK_ADAPTERS, selectedId?: string): BankImportResult {
     const validated: ZodSafeParseResult<BankImportInput> = bankImportInputSchema.safeParse(payload);
     if (!validated.success) {
         return emptyImportResult(null, 'failed', importIssue('invalid-input', 'The extracted statement data does not satisfy the import contract.'));
@@ -30,17 +30,18 @@ export function parseBankStatement(payload: unknown, adapters: readonly IBankAda
             }
             ids.add(metadata.adapterId);
         }
-        const identified: IBankAdapter[] = adapters.filter((adapter: IBankAdapter): boolean => adapter.identify(input));
+        const identified: IBankAdapter[] = adapters.filter((adapter: IBankAdapter): boolean =>
+            selectedId === undefined ? adapter.identify(input) : adapter.metadata.adapterId === selectedId);
         if (!identified.length) {
-                return emptyImportResult(
+            return emptyImportResult(
                 input,
                 input.pages.every((page: ImportPage): boolean => page.status === 'failed') ? 'failed' : 'unsupported',
-                importIssue('unsupported-bank', 'No built-in adapter identified this statement.')
+                importIssue('unsupported-bank', 'The bank could not be identified automatically.')
             );
-            }
+        }
         if (identified.length > 1) {
-                return emptyImportResult(input, 'unsupported', importIssue('ambiguous-adapter', 'Multiple adapters identified this statement; no adapter was selected.'));
-            }
+            return emptyImportResult(input, 'unsupported', importIssue('ambiguous-adapter', 'More than one bank matched this statement.'));
+        }
         const adapter: IBankAdapter = identified[0];
         const parsed: ZodSafeParseResult<BankImportResult> = bankImportResultSchema.safeParse(adapter.parse(input));
         if (!parsed.success || parsed.data.localRecognition) {

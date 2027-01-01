@@ -16,6 +16,7 @@ import {
     type UnresolvedDraft
 } from '../../src/shared/bank-import.js';
 import { moneySchema, type Money } from '../../src/shared/money.js';
+import { resemblesStatementHeader, statementHeader, type IStatementColumn } from './statement-header.js';
 
 interface ILine {
     spans: PositionedSpan[];
@@ -23,6 +24,7 @@ interface ILine {
 }
 interface IHeader {
     line: ILine;
+    dateLabel: string;
     descriptionLeft: number;
     outLeft: number;
     outRight: number;
@@ -79,23 +81,6 @@ function lineText(line: ILine): string {
         .join(' ');
 }
 
-function label(line: ILine, value: string): PositionedSpan[] | null {
-    for (let start: number = 0; start < line.spans.length; start++) {
-        for (let end: number = start + 1; end <= Math.min(line.spans.length, start + 3); end++) {
-            const spans: PositionedSpan[] = line.spans.slice(start, end);
-            if (
-                spans
-                    .map((span: PositionedSpan): string => span.text.trim())
-                    .join(' ')
-                    .replace(/\s+/g, ' ') === value
-            ) {
-                    return spans;
-                }
-        }
-    }
-    return null;
-}
-
 function right(spans: PositionedSpan[]): number {
     return Math.max(...spans.map((span: PositionedSpan): number => span.region.x + span.region.width));
 }
@@ -125,19 +110,16 @@ function rowEvidence(page: ImportPage, row: IRow): SourceEvidence[] {
 }
 
 function headerOf(line: ILine): IHeader | null {
-    const date: PositionedSpan[] | null = label(line, 'Date (UTC)');
-    const description: PositionedSpan[] | null = label(line, 'Description');
-    const out: PositionedSpan[] | null = label(line, 'Money out');
-    const incoming: PositionedSpan[] | null = label(line, 'Money in');
-    const balance: PositionedSpan[] | null = label(line, 'Balance');
-    if (!date || !description || !out || !incoming || !balance) {
+    const fields: string[] = ['description', 'moneyout', 'moneyin', 'balance'];
+    const columns: IStatementColumn[] | null = statementHeader(line.spans, ['date(utc)', ...fields]) ?? statementHeader(line.spans, ['date', ...fields]);
+    if (!columns) {
         return null;
     }
-    const [dateLeft, descriptionLeft, outLeft, inLeft, balanceLeft]: number[] = [date, description, out, incoming, balance].map((spans: PositionedSpan[]): number => spans[0].region.x);
-    if (!(dateLeft < descriptionLeft && right(date) < descriptionLeft && right(description) < outLeft && right(out) < inLeft && right(incoming) < balanceLeft)) {
-        return null;
-    }
-    return { line, descriptionLeft, outLeft, outRight: (right(out) + inLeft) / 2, inRight: (right(incoming) + balanceLeft) / 2 };
+    const [date, description, out, incoming, balance]: IStatementColumn[] = columns;
+    return {
+        line, dateLabel: date.text.replace('(', ' ('), descriptionLeft: description.left, outLeft: out.left,
+        outRight: (out.right + incoming.left) / 2, inRight: (incoming.right + balance.left) / 2
+    };
 }
 
 function columns(line: ILine, header: IHeader): TransactionColumns {
@@ -298,7 +280,7 @@ function interpretRow(page: ImportPage, row: IRow, header: IHeader): IParsedRow 
         .filter(Boolean)
         .join('\n');
     const date: string | null = dateOf(joined(dates));
-    const bookingDate: UnresolvedDraft['bookingDate'] = date ? { value: date, basisLabel: 'Date (UTC)', evidence: evidence(page, dates) } : null;
+    const bookingDate: UnresolvedDraft['bookingDate'] = date ? { value: date, basisLabel: header.dateLabel, evidence: evidence(page, dates) } : null;
     if (!bookingDate) {
             issues.push(
             importIssue(
@@ -495,19 +477,21 @@ function parse(input: BankImportInput): BankImportResult {
     }
     input = validated.data;
     const pages: IPageLines[] = input.pages.map((page: ImportPage): IPageLines => ({ page, lines: linesOf(page) }));
+    let unsupportedHeader: boolean = false;
     const headers: IPageHeader[] = pages.flatMap(({ page, lines }: IPageLines): IPageHeader[] =>
         lines.flatMap((line: ILine): IPageHeader[] => {
             const header: IHeader | null = headerOf(line);
+            unsupportedHeader ||= !header && resemblesStatementHeader(lineText(line));
             return header ? [{ page, header }] : [];
         })
     );
-    if (!headers.length) {
-            return emptyImportResult(
+    if (!headers.length || unsupportedHeader) {
+        return emptyImportResult(
             input,
             input.pages.every((page: ImportPage): boolean => page.status === 'failed') ? 'failed' : 'unsupported',
-            importIssue('unsupported-layout', 'The supported Revolut transaction columns were not found.')
+            importIssue('unsupported-layout', 'Revolut requires separate columns in this order: Date or Date (UTC), Description, Money out, Money in, Balance.')
         );
-        }
+    }
     const metadataLines: IPageLine[] = pages.flatMap(({ page, lines }: IPageLines): IPageLine[] => {
         const firstHeader: IPageHeader | undefined = headers.find((value: IPageHeader): boolean => value.page.pageId === page.pageId);
         return firstHeader ? lines.filter((line: ILine): boolean => line.y < firstHeader.header.line.y).map((line: ILine): IPageLine => ({ page, line })) : [];
@@ -571,9 +555,13 @@ function parse(input: BankImportInput): BankImportResult {
 export const revolutAdapter: IBankAdapter = {
     metadata,
     identify: (input: BankImportInput): boolean => {
-        const lines: ILine[] = input.pages.flatMap(linesOf);
-        const content: string = lines.map(lineText).join('\n');
-        return /\brevolut\b/i.test(content) && /\bAccount statement\b/i.test(content) && lines.some((line: ILine): boolean => headerOf(line) !== null);
+        return input.pages.some((page: ImportPage): boolean => {
+            const lines: ILine[] = linesOf(page);
+            const body: ILine | undefined = lines.find((line: ILine): boolean => resemblesStatementHeader(lineText(line)));
+            const metadata: string[] = lines.filter((line: ILine): boolean => !body || line.y < body.y || line.y > page.height * 0.85).map(lineText);
+            return metadata.some((line: string): boolean => /\bAccount\s+statement\b/i.test(line)) &&
+                metadata.some((line: string): boolean => /^(?:©\s*(?:\d{4}\s*)?)?Revolut\b|\brevolut\.com\b/i.test(line));
+        });
     },
     parse
 };

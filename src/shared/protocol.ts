@@ -21,7 +21,8 @@ import type { StatementAiAcceptRequest, StatementAiDiscardRequest, StatementAiPr
 export const workspaceName: z.ZodString = z.string().max(120);
 interface ICommandShape<K extends string> { type: z.ZodLiteral<K> }
 interface IRevisionedCommandShape<K extends string> extends ICommandShape<K> { revision: z.ZodNumber }
-interface IStatementAiCommandShape<K extends string> extends ICommandShape<K> { token: z.ZodUUID }
+interface IStatementFallbackCommandShape<K extends string> extends ICommandShape<K> { token: z.ZodUUID }
+interface ITryStatementAdapterShape extends IStatementFallbackCommandShape<'try-statement-adapter'> { adapterId: z.ZodString }
 interface IRemoveStatementCommandShape extends IRevisionedCommandShape<'remove-statement'> { importId: z.ZodUUID }
 type DocumentFieldReviewShape = typeof documentFieldReviewTarget;
 interface ISetDocumentFieldConfirmedShape extends IRevisionedCommandShape<'set-document-field-confirmed'>, DocumentFieldReviewShape { confirmed: z.ZodBoolean }
@@ -52,9 +53,10 @@ type SimpleCommandSchema<K extends string> = CommandSchema<ICommandShape<K>>;
 type WorkspaceCommandSchemas = [
   CommandSchema<ISetDocumentFieldDispositionShape>,
   CommandSchema<ISetDocumentFieldConfirmedShape>,
-  CommandSchema<IStatementAiCommandShape<'try-statement-ai'>>,
-  CommandSchema<IStatementAiCommandShape<'confirm-statement-ai'>>,
-  CommandSchema<IStatementAiCommandShape<'discard-statement-ai'>>,
+  CommandSchema<ITryStatementAdapterShape>,
+  CommandSchema<IStatementFallbackCommandShape<'try-statement-ai'>>,
+  CommandSchema<IStatementFallbackCommandShape<'confirm-statement-ai'>>,
+  CommandSchema<IStatementFallbackCommandShape<'discard-statement-ai'>>,
   CommandSchema<IRemoveStatementCommandShape>,
   SimpleCommandSchema<'get-state'>,
   SimpleCommandSchema<'new'>,
@@ -75,6 +77,7 @@ type WorkspaceCommandSchemas = [
 export const commandSchema: z.ZodDiscriminatedUnion<WorkspaceCommandSchemas, 'type'> = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set-document-field-disposition'), revision: z.number().int().nonnegative(), ...documentFieldReviewTarget, disposition: documentFieldDispositionSchema.nullable() }),
   z.strictObject({ type: z.literal('set-document-field-confirmed'), revision: z.number().int().nonnegative(), ...documentFieldReviewTarget, confirmed: z.boolean() }),
+  z.strictObject({ type: z.literal('try-statement-adapter'), token: z.uuid(), adapterId: z.string().min(1).max(128) }),
   z.strictObject({ type: z.literal('try-statement-ai'), token: z.uuid() }),
   z.strictObject({ type: z.literal('confirm-statement-ai'), token: z.uuid() }),
   z.strictObject({ type: z.literal('discard-statement-ai'), token: z.uuid() }),
@@ -130,7 +133,8 @@ export interface IWorkspaceView {
   supersededDocuments: string[];
 }
 export interface IImportOutcome { status: 'imported' | 'skipped' | 'cancelled' | 'failed' | 'unsupported'; importId: string | null; issues: ImportIssue[]; }
-interface IStatementFallbackOffer { stage: 'offer'; token: string; fileName: string }
+export interface IStatementAdapterOption { adapterId: string; bankId: string }
+interface IStatementFallbackOffer { stage: 'offer'; token: string; fileName: string; adapters: IStatementAdapterOption[]; localAi: boolean }
 interface IStatementFallbackReview { stage: 'review'; token: string; fileName: string; result: BankImportResult }
 export type StatementFallbackState = IStatementFallbackOffer | IStatementFallbackReview;
 
