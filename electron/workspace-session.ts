@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { ZodError, type ZodSafeParseResult } from 'zod';
-import type { IDocumentSnapshot, DocumentSnapshotRequest, OriginalDocumentFields, StatementFallbackState, WorkspaceCommand, IWorkspaceState } from '../src/shared/protocol.js';
+import type { IDocumentSnapshot, DocumentSnapshotRequest, OriginalDocumentFields, IStatementAdapterOption, StatementFallbackState, WorkspaceCommand, IWorkspaceState } from '../src/shared/protocol.js';
 import type { ReceiptAiAcceptRequest, IReceiptAiChange, ReceiptAiDiscardRequest, ReceiptAiPreviewResult, IReceiptAiProposal, ReceiptAiRequest, ReceiptAiResult } from '../src/shared/receipt-ai.js';
 import { importIssue, type TransactionCandidate, type UnresolvedDraft } from '../src/shared/bank-import.js';
 import { bankCorrectionSchema, type BankCorrection } from '../src/shared/bank-corrections.js';
@@ -101,10 +101,10 @@ function sameDocumentCorrection(previous: DocumentCorrectionValue, change: Docum
 interface IStatementFallbackOffer { stage: 'offer'; token: string; source: IStatementFallback }
 interface IStatementFallbackReview { stage: 'review'; token: string; record: StoredBankImport }
 type PendingStatementFallback = IStatementFallbackOffer | IStatementFallbackReview;
-type StatementAiCommand = Extract<WorkspaceCommand, Record<'type', 'try-statement-ai' | 'confirm-statement-ai' | 'discard-statement-ai'>>;
+type StatementFallbackCommand = Extract<WorkspaceCommand, Record<'type', 'try-statement-adapter' | 'try-statement-ai' | 'confirm-statement-ai' | 'discard-statement-ai'>>;
 
-function isStatementAiCommand(command: WorkspaceCommand): command is StatementAiCommand {
-  return command.type === 'try-statement-ai' || command.type === 'confirm-statement-ai' || command.type === 'discard-statement-ai';
+function isStatementFallbackCommand(command: WorkspaceCommand): command is StatementFallbackCommand {
+  return command.type === 'try-statement-adapter' || command.type === 'try-statement-ai' || command.type === 'confirm-statement-ai' || command.type === 'discard-statement-ai';
 }
 
 interface IReceiptAnalysisSource extends IReceiptAiSource {
@@ -287,7 +287,9 @@ export class WorkspaceSession {
     if (!pending) {
       return undefined;
     }
-    return pending.stage === 'offer' ? { stage: 'offer', token: pending.token, fileName: basename(pending.source.filePath) }
+    return pending.stage === 'offer' ? {
+      stage: 'offer', token: pending.token, fileName: basename(pending.source.filePath), adapters: structuredClone(pending.source.adapters), localAi: !!pending.source.run
+    }
       : { stage: 'review', token: pending.token, fileName: basename(pending.record.filePath), result: structuredClone(pending.record.result) };
   }
 
@@ -1079,9 +1081,24 @@ export class WorkspaceSession {
     }
   }
 
+  private async tryStatementAdapter(adapterId: string): Promise<void> {
+    const pending: PendingStatementFallback | null = this.pendingStatementFallback;
+    if (pending?.stage !== 'offer' || !pending.source.tryAdapter || !this.metadata) {
+      return;
+    }
+    const result: ReturnType<typeof pending.source.tryAdapter> = pending.source.tryAdapter(adapterId);
+    if (result.status !== 'imported') {
+      this.importOutcome = { status: result.status, importId: null, issues: structuredClone(result.issues) }; return;
+    }
+    if (result.record.filePath !== pending.source.filePath || result.record.result.adapter?.adapterId !== adapterId) {
+      this.failedImport('invalid-import', 'The selected adapter did not return a valid statement.'); return;
+    }
+    await this.retainPendingStatement(result.record, this.metadata.id);
+  }
+
   private async tryStatementAi(): Promise<void> {
     const pending: PendingStatementFallback | null = this.pendingStatementFallback;
-    if (pending?.stage !== 'offer' || !this.metadata || !this.importController) {
+    if (pending?.stage !== 'offer' || !pending.source.run || !this.metadata || !this.importController) {
       return;
     }
     const controller: AbortController = this.importController;
@@ -1105,18 +1122,22 @@ export class WorkspaceSession {
     if (pending?.stage !== 'review' || !this.metadata) {
       return;
     }
+    await this.retainPendingStatement(pending.record, this.metadata.id);
+  }
+
+  private async retainPendingStatement(record: StoredBankImport, workspaceId: string): Promise<void> {
     this.pendingStatementFallback = null;
     let fingerprint: string | undefined;
     try {
-      const bytes: Uint8Array = await readSourceSnapshot(pending.record.filePath, ['.pdf']);
+      const bytes: Uint8Array = await readSourceSnapshot(record.filePath, ['.pdf']);
       fingerprint = createHash('sha256').update(bytes).digest('hex');
     } catch {
-      // A proposal can outlive the original path while the user reviews it.
+      // The selected file can change while the user decides how to import it.
     }
-    if (!fingerprint || fingerprint !== pending.record.result.sourceProvenance?.sha256) {
-      this.failedImport('source-changed', 'The original PDF changed or is no longer available. Choose the file again to create a new proposal.'); return;
+    if (!fingerprint || fingerprint !== record.result.sourceProvenance?.sha256) {
+      this.failedImport('source-changed', 'The original PDF changed or is no longer available. Choose the file again.'); return;
     }
-    this.retainStatementImport(pending.record, this.metadata.id);
+    this.retainStatementImport(record, workspaceId);
   }
 
   private discardStatementAi(): void {
@@ -1704,7 +1725,7 @@ export class WorkspaceSession {
     if (this.busy) {
       return { ...this.state(), error: 'Finish the current workspace action before starting another.' };
     }
-    if (isStatementAiCommand(command) && !this.statementAiCommandMatches(command)) {
+    if (isStatementFallbackCommand(command) && !this.statementFallbackCommandMatches(command)) {
       return this.state();
     }
     if (command.type === 'rename') {
@@ -1738,9 +1759,17 @@ export class WorkspaceSession {
     return this.state();
   }
 
-  private statementAiCommandMatches(command: StatementAiCommand): boolean {
+  private statementFallbackCommandMatches(command: StatementFallbackCommand): boolean {
     const pending: PendingStatementFallback | null = this.pendingStatementFallback;
-    return pending?.token === command.token && (command.type === 'discard-statement-ai' || pending.stage === (command.type === 'try-statement-ai' ? 'offer' : 'review'));
+    if (pending?.token !== command.token) {
+      return false;
+    }
+    switch (command.type) {
+      case 'discard-statement-ai': return true;
+      case 'confirm-statement-ai': return pending.stage === 'review';
+      case 'try-statement-ai': return pending.stage === 'offer' && !!pending.source.run;
+      case 'try-statement-adapter': return pending.stage === 'offer' && pending.source.adapters.some(({ adapterId }: IStatementAdapterOption): boolean => adapterId === command.adapterId);
+    }
   }
 
   private cancelImport(): IWorkspaceState {
@@ -1787,6 +1816,7 @@ export class WorkspaceSession {
       case 'set-document-field-disposition': this.setDocumentFieldDisposition(command); break;
       case 'import-statement': return this.importStatement();
       case 'remove-statement': this.removeStatement(command); break;
+      case 'try-statement-adapter': return this.tryStatementAdapter(command.adapterId);
       case 'try-statement-ai': return this.tryStatementAi();
       case 'confirm-statement-ai': return this.confirmStatementAi();
       case 'discard-statement-ai': this.discardStatementAi(); break;
@@ -1847,7 +1877,7 @@ export class WorkspaceSession {
   }
 
   private recordCommandError(type: WorkspaceCommand['type'], error: unknown): void {
-    if (type === 'import-statement' || type === 'try-statement-ai' || type === 'confirm-statement-ai') {
+    if (type === 'import-statement' || type === 'try-statement-adapter' || type === 'try-statement-ai' || type === 'confirm-statement-ai') {
       if (this.importController?.signal.aborted) {
         this.importOutcome = { status: 'cancelled', importId: null, issues: [] };
       } else {

@@ -5,6 +5,7 @@ import {
     type IBankAdapter, type BankImportInput, type BankImportResult, type ImportPage, type PositionedSpan, type SourceEvidence, type UnresolvedDraft
 } from '../../src/shared/bank-import.js';
 import { moneySchema, type Money } from '../../src/shared/money.js';
+import { resemblesStatementHeader, statementHeader, type IStatementColumn } from './statement-header.js';
 
 interface ILine { spans: PositionedSpan[]; y: number; }
 interface IHeader { line: ILine; detailsLeft: number; creditLeft: number; creditRight: number; debitRight: number; }
@@ -63,16 +64,12 @@ function evidence(page: ImportPage, spans: PositionedSpan[]): SourceEvidence[] {
 }
 
 function headerOf(line: ILine): IHeader | null {
-    const names: string[] = ['Date', 'Details', 'Credit', 'Debit', 'Balance'];
-    const fields: (PositionedSpan | undefined)[] = names.map((name: string): PositionedSpan | undefined => line.spans.find((span: PositionedSpan): boolean => span.text.trim() === name));
-    if (fields.some((field: PositionedSpan | undefined): field is undefined => !field)) {
+    const fields: IStatementColumn[] | null = statementHeader(line.spans, ['date', 'details', 'credit', 'debit', 'balance']);
+    if (!fields) {
         return null;
     }
-    const [date, details, credit, debit, balance]: PositionedSpan[] = fields as PositionedSpan[];
-    if (!(right([date]) < details.region.x && right([details]) < credit.region.x && right([credit]) < debit.region.x && right([debit]) < balance.region.x)) {
-        return null;
-    }
-    return { line, detailsLeft: details.region.x, creditLeft: credit.region.x, creditRight: debit.region.x, debitRight: balance.region.x };
+    const [, details, credit, debit, balance]: IStatementColumn[] = fields;
+    return { line, detailsLeft: details.left, creditLeft: credit.left, creditRight: debit.left, debitRight: balance.left };
 }
 
 function columns(line: ILine, header: IHeader): TransactionColumns {
@@ -351,6 +348,21 @@ function parsePage(page: ImportPage, lines: ILine[], pageIndex: number, pageCoun
     }
 }
 
+function tableHeaders(pages: IPageLines[]): IPageHeader[] {
+    const headers: IPageHeader[] = [];
+    for (const { page, lines } of pages) {
+        for (const line of lines) {
+            const header: IHeader | null = headerOf(line);
+            if (header) {
+                headers.push({ page, header });
+            } else if (headers.at(-1)?.page === page && resemblesStatementHeader(joined(line.spans))) {
+                return [];
+            }
+        }
+    }
+    return headers;
+}
+
 function parse(input: BankImportInput): BankImportResult {
     const checkedInput: ZodSafeParseResult<BankImportInput> = bankImportInputSchema.safeParse(input);
     if (!checkedInput.success) {
@@ -358,13 +370,10 @@ function parse(input: BankImportInput): BankImportResult {
     }
     input = checkedInput.data;
     const pages: IPageLines[] = input.pages.map((page: ImportPage): IPageLines => ({ page, lines: linesOf(page) }));
-    const content: string = pages.flatMap(({ lines }: IPageLines): string[] => lines.map((line: ILine): string => joined(line.spans))).join('\n');
-    const headers: IPageHeader[] = pages.flatMap(({ page, lines }: IPageLines): IPageHeader[] => lines.flatMap((line: ILine): IPageHeader[] => {
-        const header: IHeader | null = headerOf(line); return header ? [{ page, header }] : [];
-    }));
-    if (!/\bairwallex\b/i.test(content) || !headers.length) {
+    const headers: IPageHeader[] = tableHeaders(pages);
+    if (!headers.length) {
         return emptyImportResult(input, input.pages.every((page: ImportPage): boolean => page.status === 'failed') ? 'failed' : 'unsupported',
-        importIssue('unsupported-layout', 'The supported Airwallex transaction columns were not found.'));
+        importIssue('unsupported-layout', 'Airwallex requires separate columns in this order: Date, Details, Credit, Debit, Balance.'));
     }
     const titles: IPageTitle[] = pages.flatMap(({ page, lines }: IPageLines): IPageTitle[] => lines.flatMap((line: ILine): IPageTitle[] => {
         const match: RegExpExecArray | null = /^([A-Z]{3}) Account Activity(?: \(Continued\))?(?:\s+.*)?$/.exec(joined(line.spans));
@@ -399,7 +408,9 @@ function parse(input: BankImportInput): BankImportResult {
 }
 
 export const airwallexAdapter: IBankAdapter = { metadata, parse, identify: (input: BankImportInput): boolean => {
-    const lines: ILine[] = input.pages.flatMap(linesOf);
-    return /\bairwallex\b/i.test(lines.map((line: ILine): string => joined(line.spans)).join('\n')) &&
-        lines.some((line: ILine): boolean => /^[A-Z]{3} Account Activity\b/.test(joined(line.spans))) && lines.some((line: ILine): boolean => headerOf(line) !== null);
+    return input.pages.some((page: ImportPage): boolean => {
+        const lines: string[] = linesOf(page).map((line: ILine): string => joined(line.spans));
+        const title: number = lines.findIndex((line: string): boolean => /^[A-Z]{3} Account Activity\b/.test(line));
+        return title >= 0 && lines.slice(0, title + 1).some((line: string): boolean => /^Airwallex\b|\bairwallex\.com\b/i.test(line));
+    });
 } };

@@ -1,4 +1,5 @@
-import type { BankImportInput, BankImportResult, ImportIssue, TransactionCandidate, UnresolvedDraft } from "../../src/shared/bank-import.js";
+import type { BankImportInput, BankImportResult, IBankAdapter, ImportIssue, TransactionCandidate, UnresolvedDraft } from "../../src/shared/bank-import.js";
+import type { IStatementAdapterOption } from '../../src/shared/protocol.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
@@ -13,7 +14,7 @@ import {
 import { storedBankImportSchema, type BankImportRunResult, type StoredBankImport } from '../../src/shared/workspace-import.js';
 import type { IWorkspaceSource } from '../../src/shared/workspace-documents.js';
 import type { StatementProposalExtraction } from './nuextract-statement.js';
-import { parseBankStatement } from './registry.js';
+import { BUILTIN_BANK_ADAPTERS, parseBankStatement } from './registry.js';
 import { readSourceSnapshot, SourceReadError as ImportFailure } from './source.js';
 
 export interface IBankImportOptions {
@@ -30,9 +31,12 @@ type ProgressOptions = Pick<IBankImportOptions, 'signal' | 'onProgress'>;
 interface IStatementFallbackProposal { status: 'proposed'; record: StoredBankImport }
 interface IStatementFallbackFailure { status: 'failed' | 'unavailable'; issues: ImportIssue[] }
 export type StatementFallbackResult = IStatementFallbackProposal | IStatementFallbackFailure | Record<'status', 'cancelled'>;
+type AdapterAttempt = Extract<BankImportRunResult, Record<'status', 'imported' | 'unsupported' | 'failed'>>;
 export interface IStatementFallback {
     filePath: string;
-    run(options: ProgressOptions): Promise<StatementFallbackResult>;
+    adapters: IStatementAdapterOption[];
+    tryAdapter?: (adapterId: string) => AdapterAttempt;
+    run?: (options: ProgressOptions) => Promise<StatementFallbackResult>;
 }
 interface IBankImportWithFallback { status: 'unsupported'; issues: ImportIssue[]; fallback: IStatementFallback }
 export type BankImportAttempt = BankImportRunResult | IBankImportWithFallback;
@@ -126,21 +130,34 @@ async function runFallback(propose: NonNullable<IImportDependencies['propose']>,
     }
 }
 
-function finishImport(input: BankImportInput, bytes: Uint8Array, filePath: string, signal: AbortSignal | undefined, propose: IImportDependencies['propose']): BankImportAttempt {
-    const parsed: BankImportResult = bankImportResultSchema.parse(parseBankStatement(input));
-    cancelled(signal);
-    if (parsed.status === 'unsupported' && parsed.issues[0]?.code === 'unsupported-bank' && propose) {
-        return { status: 'unsupported', issues: parsed.issues, fallback: {
-            filePath,
-            run: (options: ProgressOptions): Promise<StatementFallbackResult> => runFallback(propose, bytes, input, filePath, options)
-        } };
-    }
+function parseStatement(input: BankImportInput, filePath: string, adapterId?: string): AdapterAttempt {
+    const parsed: BankImportResult = bankImportResultSchema.parse(parseBankStatement(input, BUILTIN_BANK_ADAPTERS, adapterId));
     if (parsed.status === 'failed' || parsed.status === 'unsupported') {
         return { status: parsed.status, issues: parsed.issues };
     }
-    const record: StoredBankImport = statementRecord(filePath, parsed);
+    return { status: 'imported', record: statementRecord(filePath, parsed) };
+}
+
+function finishImport(input: BankImportInput, bytes: Uint8Array, filePath: string, signal: AbortSignal | undefined, propose: IImportDependencies['propose']): BankImportAttempt {
+    const result: AdapterAttempt = parseStatement(input, filePath);
     cancelled(signal);
-    return { status: 'imported', record };
+    if (result.status !== 'unsupported') {
+        return result;
+    }
+    const code: string = result.issues[0]?.code;
+    const chooseAdapter: boolean = code === 'unsupported-bank' || code === 'ambiguous-adapter';
+    if (!chooseAdapter && !(code === 'unsupported-layout' && propose)) {
+        return result;
+    }
+    const fallback: IStatementFallback = { filePath, adapters: [] };
+    if (chooseAdapter) {
+        fallback.adapters = BUILTIN_BANK_ADAPTERS.map(({ metadata }: IBankAdapter): IStatementAdapterOption => ({ adapterId: metadata.adapterId, bankId: metadata.bankId }));
+        fallback.tryAdapter = (adapterId: string): AdapterAttempt => parseStatement(input, filePath, adapterId);
+    }
+    if (propose) {
+        fallback.run = (options: ProgressOptions): Promise<StatementFallbackResult> => runFallback(propose, bytes, input, filePath, options);
+    }
+    return { status: 'unsupported', issues: result.issues, fallback };
 }
 
 export class StatementImportService implements IBankImportService {

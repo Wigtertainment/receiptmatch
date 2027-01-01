@@ -47,6 +47,68 @@ test('Revolut separates settlement from balance, keeps source order, labels and 
     assert.equal('approved' in first, false);
 });
 
+test('Revolut keeps the printed date basis per table despite spacing, case and split PDF text', (): void => {
+    const input: BankImportInput = statement();
+    const first: PositionedSpan[] = input.pages[0].spans;
+    first.find((value: PositionedSpan): boolean => value.text === 'Date (UTC)')!.text = 'Date';
+    first.find((value: PositionedSpan): boolean => value.text === 'Money out')!.text = ' MONEY\u00a0  OUT ';
+    first.find((value: PositionedSpan): boolean => value.text === 'Account statement')!.text = 'ACCOUNT   STATEMENT';
+    first.find((value: PositionedSpan): boolean => value.text === 'Continued payment description')!.text = 'Details: credit card payment';
+    first.push(span('Generated on 01 Jan 2033 (UTC)', 350, 60, 170));
+    const second: ImportPage = emptyPage();
+    second.spans = [
+        span('Da', 40, 50, 10), span('te', 51, 50, 8), span('(', 62, 50, 3), span('UTC', 65, 50, 16), span(')', 81, 50, 3),
+        span('Desc', 170, 50, 20), span('ription', 190, 50, 35), ...header(50, true).slice(3), ...row(80, '26 Feb 2032', 'Refund', null, '4.20')
+    ];
+    input.pages.push(second);
+    const result: BankImportResult = parseBankStatement(input);
+    assert.equal(result.status, 'complete');
+    assert.deepEqual(result.transactions.map((transaction: TransactionCandidate): string => transaction.bookingDate.basisLabel), ['Date', 'Date', 'Date (UTC)']);
+    assert.deepEqual(result.transactions.map((transaction: TransactionCandidate): string => transaction.accountAmount.value.coefficient), ['-123456', '2507', '420']);
+});
+
+test('Revolut rejects unknown date qualifiers, duplicate columns, swapped directions and overlapping headers', (): void => {
+    for (const change of ['timezone', 'duplicate', 'swapped', 'overlap']) {
+        const input: BankImportInput = statement();
+        const spans: PositionedSpan[] = input.pages[0].spans;
+        const outgoing: PositionedSpan = spans.find((value: PositionedSpan): boolean => value.text === 'Money out')!;
+        if (change === 'timezone') {
+            spans.find((value: PositionedSpan): boolean => value.text === 'Date (UTC)')!.text = 'Date';
+            spans.push(span('(CET)', 100, 200, 30));
+        } else if (change === 'duplicate') {
+            spans.push(span('Date', 100, 200, 30));
+        } else if (change === 'swapped') {
+            spans.find((value: PositionedSpan): boolean => value.text === 'Money in')!.text = 'Money out';
+            outgoing.text = 'Money in';
+        } else {
+            outgoing.region.width = 100;
+        }
+        const result: BankImportResult = parseBankStatement(input);
+        assert.equal(result.status, 'unsupported', change);
+        assert.equal(result.issues[0].code, 'unsupported-layout', change);
+        assert.deepEqual(result.transactions, []);
+    }
+});
+
+test('a valid Revolut table cannot hide or supply column positions to a conflicting table on the same page', (): void => {
+    for (const damagedFirst of [true, false]) {
+        const input: BankImportInput = statement();
+        const spans: PositionedSpan[] = input.pages[0].spans;
+        const next: PositionedSpan[] = header(340);
+        if (damagedFirst) {
+            spans.find((value: PositionedSpan): boolean => value.text === 'Money out')!.text = 'Debit';
+        } else {
+            next[0].text = 'Booking date';
+            next[2].text = 'Money in';
+            next[3].text = 'Money out';
+        }
+        spans.push(...next, ...row(370, '26 Feb 2032', 'Another transfer', '10.00', null));
+        const result: BankImportResult = parseBankStatement(input);
+        assert.equal(result.issues[0].code, 'unsupported-layout');
+        assert.deepEqual(result.transactions, []);
+    }
+});
+
 test('positioned token/phrase spans, reordered items, repeated headers and hybrid extraction retain the same interpretation', (): void => {
     const input: BankImportInput = statement();
     const second: ImportPage = emptyPage();
@@ -168,17 +230,19 @@ test('extraction issues/failed pages are partial, all failed pages fail, and unk
 
 test('unknown banks, unsupported layouts/currencies and conflicting account sections cannot masquerade as complete', (): void => {
     const unknown: BankImportInput = statement();
-    unknown.pages[0].spans.find((value: PositionedSpan): boolean => value.text.startsWith('Revolut'))!.text = 'Unknown bank footer';
-    assert.equal(parseBankStatement(unknown).status, 'unsupported');
+    unknown.pages[0].spans = unknown.pages[0].spans.filter((value: PositionedSpan): boolean => !value.text.startsWith('Revolut'));
+    unknown.pages[0].spans.find((value: PositionedSpan): boolean => value.text.startsWith('To:'))!.text = 'To: Revolut Bank';
+    unknown.pages[0].spans.find((value: PositionedSpan): boolean => value.text.startsWith('Continued'))!.text = 'Revolut Bank transfer';
+    assert.equal(parseBankStatement(unknown).issues[0].code, 'unsupported-bank');
+    assert.equal(revolutAdapter.parse(unknown).status, 'complete');
     const unsupported: BankImportInput = statement();
     unsupported.pages[0].spans = unsupported.pages[0].spans.filter((value: PositionedSpan): boolean => !value.text.startsWith('Money'));
-    assert.equal(parseBankStatement(unsupported).issues[0].code, 'unsupported-bank');
-    assert.equal(revolutAdapter.parse(unsupported).issues[0].code, 'unsupported-layout');
-    assert.equal(revolutAdapter.identify(unsupported), false);
+    assert.equal(parseBankStatement(unsupported).issues[0].code, 'unsupported-layout');
+    assert.equal(revolutAdapter.identify(unsupported), true);
     const otherLayout: BankImportInput = statement();
     otherLayout.pages[0].spans.find((value: PositionedSpan): boolean => value.text === 'Money out')!.text = 'Debit';
     otherLayout.pages[0].spans.find((value: PositionedSpan): boolean => value.text === 'Money in')!.text = 'Credit';
-    assert.equal(revolutAdapter.identify(otherLayout), false);
+    assert.equal(parseBankStatement(otherLayout).issues[0].code, 'unsupported-layout');
     for (const currency of ['USD', 'GBP', '']) {
         const input: BankImportInput = statement();
         input.pages[0].spans.find((value: PositionedSpan): boolean => value.text === 'Currency EUR')!.text = `Currency ${currency}`;

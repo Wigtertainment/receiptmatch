@@ -208,6 +208,16 @@ test('missing transaction type does not cause a damaged row to merge with a neig
     assert.ok(!result.transactions[0].description.value.includes('Unlabeled damaged row'));
 });
 
+test('Airwallex accepts fragmented column names but rejects ambiguous extra columns', (): void => {
+    const input: BankImportInput = firstTableOnly();
+    const spans: PositionedSpan[] = input.pages[0].spans;
+    spans.find((value: PositionedSpan): boolean => value.text === 'Credit')!.text = 'Cre';
+    spans.push(span('DIT', 340, 200, 15), ...airwallexRow({ y: 250, debit: '1.23 EUR' }));
+    assert.equal(parseBankStatement(input).status, 'complete');
+    spans.push(span('Credit', 370, 200, 35));
+    assert.equal(parseBankStatement(input).issues[0].code, 'unsupported-layout');
+});
+
 test('adapter recognition rejects other banks, layouts and non-EUR activity without modifying the Revolut route', (): void => {
     assert.equal(revolutAdapter.identify(airwallexStatement()), false);
     assert.equal(airwallexAdapter.identify(statement()), false);
@@ -215,12 +225,15 @@ test('adapter recognition rejects other banks, layouts and non-EUR activity with
     const unknown: BankImportInput = airwallexStatement();
     unknown.pages = [unknown.pages[0]];
     unknown.pages[0].spans = unknown.pages[0].spans.filter((value: PositionedSpan): boolean => !value.text.includes('airwallex'));
-    assert.equal(parseBankStatement(unknown).status, 'unsupported');
+    unknown.pages[0].spans.find((value: PositionedSpan): boolean => value.text.startsWith('Lantern Supplies'))!.text = 'Airwallex transfer';
+    assert.equal(parseBankStatement(unknown).issues[0].code, 'unsupported-bank');
+    assert.equal(airwallexAdapter.parse(unknown).adapter?.bankId, 'airwallex');
     const missingColumns: BankImportInput = airwallexStatement();
     for (const page of missingColumns.pages) {
         page.spans = page.spans.filter((value: PositionedSpan): boolean => value.text !== 'Debit');
     }
-    assert.equal(parseBankStatement(missingColumns).status, 'unsupported');
+    assert.equal(airwallexAdapter.identify(missingColumns), true);
+    assert.equal(parseBankStatement(missingColumns).issues[0].code, 'unsupported-layout');
     for (const currency of ['USD', 'GBP']) {
         const input: BankImportInput = airwallexStatement();
         for (const page of input.pages) {
@@ -293,6 +306,12 @@ test('repeated transaction headers within one page do not become rows or merge n
     assert.equal(result.status, 'complete');
     assert.equal(result.transactions.length, 2);
     assert.deepEqual(result.transactions.map((row: TransactionCandidate): string => row.accountAmount.value.coefficient), ['-123', '-234']);
+    const later: PositionedSpan[] = input.pages[0].spans.filter((value: PositionedSpan): boolean => value.region.y === 350);
+    later[2].text = 'Debit';
+    later[3].text = 'Credit';
+    const conflicting: BankImportResult = parseBankStatement(input);
+    assert.equal(conflicting.issues[0].code, 'unsupported-layout');
+    assert.deepEqual(conflicting.transactions, []);
 });
 
 test('transactions before a later intact header remain unresolved when the earlier header is damaged', (): void => {
